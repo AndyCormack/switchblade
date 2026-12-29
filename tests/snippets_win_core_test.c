@@ -21,7 +21,18 @@ static void test_exe_policy(void) {
     assert(snip_exe_class("bitwarden.exe") == SNIP_EXE_PASSWORD_MANAGER);
     assert(snip_exe_class("switchblade.exe") == SNIP_EXE_SELF);
     assert(snip_exe_class("C:\\Apps\\Switchblade-Dev.exe") == SNIP_EXE_SELF);
-    assert(snip_exe_class("evil.exe") == SNIP_EXE_UNSUPPORTED);
+    assert(snip_exe_class("T3 Code (Beta).exe") == SNIP_EXE_SUPPORTED);
+    assert(snip_exe_class("CredentialUIBroker.exe") == SNIP_EXE_UNSUPPORTED);
+    SnipExeClass other = snip_exe_class("other-app.exe");
+    assert(snip_accepts_field(other, true, false, false, true, false));
+    assert(!snip_accepts_field(other, true, false, false, false, false));
+    assert(!snip_accepts_field(other, false, true, false, true, false));
+    assert(!snip_accepts_field(other, true, false, true, true, false));
+    assert(!snip_accepts_field(SNIP_EXE_PASSWORD_MANAGER, true, false, false, true, false));
+    assert(!snip_accepts_field(SNIP_EXE_UNSUPPORTED, true, false, false, true, false));
+    assert(!snip_accepts_field(SNIP_EXE_SUPPORTED, true, false, false, true, true));
+    assert(!snip_accepts_field(SNIP_EXE_SUPPORTED, false, true, true, false, false));
+    assert(snip_accepts_field(SNIP_EXE_SUPPORTED, false, true, false, false, false));
     assert(snip_exe_class("conhost.exe") == SNIP_EXE_UNSUPPORTED);
     assert(snip_exe_class("credentialui.exe") == SNIP_EXE_UNSUPPORTED);
 }
@@ -67,17 +78,20 @@ static void test_unescape(void) {
 }
 
 static void test_text_supported(void) {
-    assert(snip_text_supported("plain text", 10u, false));
-    assert(snip_text_supported("plain text", 10u, true));
-    assert(!snip_text_supported("line\nbreak", 10u, false));
-    assert(snip_text_supported("line\nbreak", 10u, true));
-    assert(!snip_text_supported("line\rbreak", 10u, false));
-    assert(snip_text_supported("line\rbreak", 10u, true));
-    assert(!snip_text_supported("tab\there", 8u, true));
-    assert(!snip_text_supported("bell\a", 5u, true));
-    assert(!snip_text_supported("del\x7f", 4u, true));
-    assert(snip_text_supported(NULL, 0u, false));
-    assert(!snip_text_supported(NULL, 1u, false));
+    assert(snip_text_supported("plain text", 10u));
+    assert(snip_text_supported("line\nbreak", 10u));
+    assert(snip_text_supported("line\rbreak", 10u));
+    assert(!snip_text_supported("tab\there", 8u));
+    assert(!snip_text_supported("bell\a", 5u));
+    assert(!snip_text_supported("del\x7f", 4u));
+    assert(snip_text_supported(NULL, 0u));
+    assert(!snip_text_supported(NULL, 1u));
+
+    assert(snip_exact_keyword(L";sig", 4, L";sig", 4));
+    assert(!snip_exact_keyword(L";sig!", 5, L";sig", 4));
+    assert(!snip_exact_keyword(L" ;sig", 5, L";sig", 4));
+    assert(!snip_exact_keyword(L";big", 4, L";sig", 4));
+    assert(!snip_exact_keyword(NULL, 0, L";sig", 4));
 }
 
 static void test_template_needle(void) {

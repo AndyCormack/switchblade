@@ -19,6 +19,7 @@ typedef enum {
     SNIP_EXE_SUPPORTED = 1,
     SNIP_EXE_PASSWORD_MANAGER = 2,
     SNIP_EXE_SELF = 3,
+    SNIP_EXE_VERIFY_EDIT = 4,
 } SnipExeClass;
 
 static inline bool snip_ascii_ieq(const char *a, const char *b) {
@@ -51,8 +52,8 @@ static inline bool snip_exe_in_list(const char *stem, const char *const *list, s
     return false;
 }
 
-// Recognized Windows text editors. Unknown windows, terminal hosts, credential UI and every field not
-// backed by a text pattern stay untouched; the allowlist is deliberately conservative.
+// Known editors can expose a Document without ValuePattern. For other applications
+// require an Edit with an explicit writable value before observing any text.
 static inline SnipExeClass snip_exe_class(const char *exe_or_path) {
     static const char *const self_names[] = {
         "switchblade.exe",
@@ -65,7 +66,14 @@ static inline SnipExeClass snip_exe_class(const char *exe_or_path) {
         "keeper.exe", "lastpass.exe", "nordpass.exe", "protonpass.exe", "roboform.exe",
         "passwordsafe.exe", "sticky-password.exe",
     };
+    static const char *const excluded[] = {
+        "credentialui.exe", "credentialuibroker.exe", "consent.exe", "logonui.exe", "lockapp.exe",
+        "mstsc.exe", "msrdc.exe", "windowsterminal.exe", "windowsterminalpreview.exe",
+        "conhost.exe", "openconsole.exe", "cmd.exe", "powershell.exe", "pwsh.exe", "wezterm-gui.exe",
+        "mintty.exe", "putty.exe", "alacritty.exe", "warp.exe", "tabby.exe", "wsl.exe",
+    };
     static const char *const editors[] = {
+        "t3 code.exe", "t3 code (beta).exe",
         "notepad.exe", "notepad++.exe", "wordpad.exe", "sublime_text.exe",
         "code.exe", "code - insiders.exe", "cursor.exe", "windsurf.exe", "zed.exe",
         "devenv.exe", "idea64.exe", "pycharm64.exe", "webstorm64.exe",
@@ -82,7 +90,15 @@ static inline SnipExeClass snip_exe_class(const char *exe_or_path) {
     if (snip_exe_in_list(base, self_names, sizeof(self_names) / sizeof(self_names[0]))) return SNIP_EXE_SELF;
     if (snip_exe_in_list(base, password_managers, sizeof(password_managers) / sizeof(password_managers[0]))) return SNIP_EXE_PASSWORD_MANAGER;
     if (snip_exe_in_list(base, editors, sizeof(editors) / sizeof(editors[0]))) return SNIP_EXE_SUPPORTED;
-    return SNIP_EXE_UNSUPPORTED;
+    if (snip_exe_in_list(base, excluded, sizeof(excluded) / sizeof(excluded[0]))) return SNIP_EXE_UNSUPPORTED;
+    return SNIP_EXE_VERIFY_EDIT;
+}
+
+static inline bool snip_accepts_field(SnipExeClass app, bool edit, bool document,
+                                      bool password, bool readonly_known, bool readonly) {
+    if (password || (readonly_known && readonly)) return false;
+    if (app == SNIP_EXE_SUPPORTED) return edit || document;
+    return app == SNIP_EXE_VERIFY_EDIT && edit && readonly_known;
 }
 
 static inline bool snip_multiline_editor(const char *exe) {
@@ -107,15 +123,16 @@ static inline bool snip_keyword_ascii(const wchar_t *kw, uint32_t len) {
     return true;
 }
 
-// Only text that types as content is accepted. Tabs and C0 controls would act as focus/submit
-// shortcuts, so they are rejected everywhere; line breaks are allowed only in a Document field.
-static inline bool snip_text_supported(const char *text, size_t len, bool multiline) {
+static inline bool snip_exact_keyword(const wchar_t *text, uint32_t len, const wchar_t *kw, uint32_t kw_len) {
+    return text && kw && kw_len && len == kw_len && wmemcmp(text, kw, len) == 0;
+}
+
+static inline bool snip_text_supported(const char *text, size_t len) {
     if (!text && len > 0u) return false;
     for (size_t i = 0u; i < len; i++) {
         unsigned char c = (unsigned char)text[i];
         if (c == '\t') return false;
         if (c == '\n' || c == '\r') {
-            if (!multiline) return false;
             continue;
         }
         if (c < 0x20u || c == 0x7fu) return false;

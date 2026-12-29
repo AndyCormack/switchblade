@@ -560,10 +560,12 @@ static void test_listener_wake_retry_and_teardown(void) {
     CHECK(g_fake_last_timer_id == CLIP_RETRY_TIMER_ID);
     CHECK(g_fake_last_timer_ms == CLIP_RETRY_DELAY_MS);
 
-    // WM_TIMER re-posts the wake once the inbox accepts it.
+    // The retry is one-shot, even when the inbox accepts it.
+    int killed_before_retry = g_fake_kill_timer_calls;
     g_fake_post_event_ret = 1u;
     g_fake_post_event_calls = 0;
     (void)clip_listener_wndproc(g_fake_listener_hwnd, WM_TIMER, CLIP_RETRY_TIMER_ID, 0);
+    CHECK(g_fake_kill_timer_calls == killed_before_retry + 1);
     CHECK(g_fake_post_event_calls == 1);
     CHECK(g_fake_last_ev_a == SWITCHBLADE_TICK_CLIPBOARD);
 

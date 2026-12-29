@@ -21,6 +21,29 @@ choose **Undo Last Import** from the actions menu (**Ctrl+K** on Windows, **⌘K
 You can also start from the actions menu in either list. The rest of this guide covers manual and
 agent-assisted migration, including scripts, aliases and shortcuts.
 
+## Windows expansion
+
+Turn on **Settings > General > Auto-Expand Snippets**. Try a single-line keyword
+in a writable text field. The app needs Windows UI Automation text events,
+a readable caret and a selectable keyword. Password fields, known password
+managers and terminal hosts are excluded. Keywords use 2 to 32 printable ASCII
+characters. Use the Snippets menu for editors without accessibility support.
+
+In browser and chat fields, try a multiline keyword on its own. Switchblade asks
+the field to replace the whole value only when the keyword is the entire text.
+It never types Enter in these fields. A few document editors including Notepad
+and Word accept Enter directly.
+
+For multiline snippets inside a draft, you can opt into temporary paste by
+starting Switchblade with the environment variable
+`SWITCHBLADE_SNIPPET_PASTE=1`. Quit the running copy first. This applies to
+all automatic expansions that need the fallback. Other apps can read the text
+during paste. Switchblade marks it for exclusion from Windows clipboard history,
+then tries to restore the prior text unless you copied something else. It skips
+paste for images, unknown formats or more than 8 MiB of clipboard data.
+Leave the variable unset for private snippets. This setting does not affect
+manual Paste Snippet or Copy Snippet actions.
+
 ## Templates
 
 Use `{argument name="Name"}` wherever a snippet or Quicklink should ask for text.

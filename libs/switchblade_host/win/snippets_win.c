@@ -10,7 +10,7 @@
 //   headless runs; re-checks foreground focus and the caret selection immediately before replacing.
 // - Hands the matched template to Blood (snippets_take -> snippet_pending_expand -> snippets_apply),
 //   so placeholder, date/time and {cursor} formatting stay in src/snippet_format.blood.
-// - Types the expansion with SendInput Unicode, so the real clipboard is never written or snapped.
+// - Uses Unicode input or direct value replacement by default. Temporary paste requires opt-in.
 #ifndef WINVER
 #define WINVER 0x0A00
 #endif
@@ -54,6 +54,7 @@
 
 // Private copies of the UIA IDs this file needs (see the module guard above).
 enum {
+    SNIP_UIA_VALUEPATTERN_ID = 10002,
     SNIP_UIA_TEXTPATTERN_ID = 10014,
     SNIP_UIA_TEXT_CHANGED_EVENT_ID = 20015,
     SNIP_UIA_VALUE_PROPERTY_ID = 30045,
@@ -105,7 +106,6 @@ typedef struct {
     uint64_t at_ms;
     DWORD pid;
     HWND target;
-    bool multiline;
     uint32_t kw_len;
     char *tpl;
     uint32_t tpl_len;
@@ -127,7 +127,7 @@ typedef struct {
     uint64_t at_ms;
     DWORD pid;
     HWND target;
-    bool multiline;
+    bool return_safe;
     uint32_t kw_len;
     wchar_t kw[SNIP_MAX_KEYWORD_UTF16 + 1u];
     IUIAutomationElement *focus;
@@ -173,7 +173,7 @@ static bool g_stopping = false;
 static bool g_worker_exited = false;
 static SnipRuleSet *g_rules_next = NULL;
 static bool g_rules_dirty = false;
-static IUIAutomationElement *g_focus_next = NULL;
+static uint64_t g_change_at_ms = 0;
 static bool g_focus_dirty = false;
 static bool g_change_dirty = false;
 static uint64_t g_next_seq = 0u;
@@ -412,6 +412,44 @@ static bool snip_worker_sleep(DWORD ms) {
     return false;
 }
 
+// Focus callbacks can arrive after another window has already taken focus.
+static IUIAutomationElement *snip_focused_editor(SnipWorker *w, DWORD pid, bool *return_safe) {
+    char exe[512];
+    if (!pid || pid == GetCurrentProcessId() || !snip_exe_for_pid(pid, exe, sizeof(exe))) return NULL;
+    SnipExeClass app = snip_exe_class(exe);
+    if (app != SNIP_EXE_SUPPORTED && app != SNIP_EXE_VERIFY_EDIT) return NULL;
+
+    IUIAutomationElement *el = NULL;
+    if (FAILED(IUIAutomation_GetFocusedElement(w->uia, &el)) || !el) return NULL;
+    int owner = 0;
+    BOOL password = TRUE, enabled = FALSE, offscreen = TRUE;
+    CONTROLTYPEID type = 0;
+    if (FAILED(IUIAutomationElement_get_CurrentProcessId(el, &owner)) || (DWORD)owner != pid ||
+        FAILED(IUIAutomationElement_get_CurrentIsPassword(el, &password)) || password ||
+        FAILED(IUIAutomationElement_get_CurrentControlType(el, &type)) ||
+        FAILED(IUIAutomationElement_get_CurrentIsEnabled(el, &enabled)) || !enabled ||
+        FAILED(IUIAutomationElement_get_CurrentIsOffscreen(el, &offscreen)) || offscreen) {
+        IUIAutomationElement_Release(el);
+        return NULL;
+    }
+
+    VARIANT ro;
+    VariantInit(&ro);
+    bool known = SUCCEEDED(IUIAutomationElement_GetCurrentPropertyValueEx(
+        el, SNIP_UIA_VALUE_IS_READONLY_PROPERTY_ID, TRUE, &ro)) && ro.vt == VT_BOOL;
+    bool document = type == SNIP_UIA_DOCUMENT_CONTROL_TYPE_ID;
+    bool allowed = snip_accepts_field(app, type == SNIP_UIA_EDIT_CONTROL_TYPE_ID,
+                                      document, password, known, known && ro.boolVal != VARIANT_FALSE);
+    VariantClear(&ro);
+    if (!allowed) {
+        IUIAutomationElement_Release(el);
+        return NULL;
+    }
+
+    if (return_safe) *return_safe = document && snip_multiline_editor(exe);
+    return el;
+}
+
 static IUIAutomationTextPattern *snip_text_pattern(IUIAutomationElement *el) {
     if (!el) return NULL;
     IUIAutomationTextPattern *tp = NULL;
@@ -566,10 +604,10 @@ static void snip_self_arm_from_current(SnipWorker *w, DWORD pid, HWND target,
     for (int attempt = 0; attempt < 5; attempt++) {
         if (!snip_worker_sleep(25u)) return;
         if (!snip_still_target(pid, target)) return;
-        IUIAutomationElement *focus = NULL;
-        if (FAILED(IUIAutomation_GetFocusedElement(w->uia, &focus)) || !focus) return;
-        int fpid = 0;
-        if (FAILED(IUIAutomationElement_get_CurrentProcessId(focus, &fpid)) || fpid != (int)pid) {
+        IUIAutomationElement *focus = snip_focused_editor(w, pid, NULL);
+        if (!focus) return;
+        BOOL same = FALSE;
+        if (FAILED(IUIAutomation_CompareElements(w->uia, w->pending.focus, focus, &same)) || !same) {
             IUIAutomationElement_Release(focus);
             return;
         }
@@ -708,7 +746,7 @@ static bool snip_delete_selection(DWORD pid, HWND target) {
     return snip_still_target(pid, target) && snip_send_input(in, 2u);
 }
 
-static bool snip_select_keyword(IUIAutomationTextPattern *tp, uint32_t kw_len) {
+static bool snip_select_keyword(IUIAutomationTextPattern *tp, const wchar_t *kw, uint32_t kw_len) {
     if (!tp || kw_len == 0u) return false;
     IUIAutomationTextRangeArray *sel = NULL;
     if (FAILED(IUIAutomationTextPattern_GetSelection(tp, &sel)) || !sel) return false;
@@ -723,11 +761,19 @@ static bool snip_select_keyword(IUIAutomationTextPattern *tp, uint32_t kw_len) {
         return false;
     }
     IUIAutomationTextRangeArray_Release(sel);
-    int moved = 0;
+    int moved = 0, cmp = 0;
     bool selected = false;
-    if (SUCCEEDED(IUIAutomationTextRange_MoveEndpointByUnit(range, TextPatternRangeEndpoint_Start, TextUnit_Character, -(int)kw_len, &moved))) {
+    if (SUCCEEDED(IUIAutomationTextRange_CompareEndpoints(range, TextPatternRangeEndpoint_Start,
+            range, TextPatternRangeEndpoint_End, &cmp)) && cmp == 0 &&
+        SUCCEEDED(IUIAutomationTextRange_MoveEndpointByUnit(range, TextPatternRangeEndpoint_Start,
+            TextUnit_Character, -(int)kw_len, &moved))) {
         int moved_abs = moved < 0 ? -moved : moved;
-        if (moved_abs == (int)kw_len) selected = SUCCEEDED(IUIAutomationTextRange_Select(range));
+        BSTR actual = NULL;
+        selected = moved_abs == (int)kw_len &&
+            SUCCEEDED(IUIAutomationTextRange_GetText(range, (int)kw_len + 1, &actual)) &&
+            snip_exact_keyword(actual, SysStringLen(actual), kw, kw_len) &&
+            IUIAutomationTextRange_Select(range) == S_OK;
+        SysFreeString(actual);
     }
     IUIAutomationTextRange_Release(range);
     return selected;
@@ -749,7 +795,7 @@ static void snip_worker_publish_clear(SnipWorker *w) {
 
 static bool snip_worker_pending_store(SnipWorker *w, const SnipRule *rule,
                                       IUIAutomationElement *focus, IUIAutomationTextPattern *tp,
-                                      DWORD pid, HWND target, bool multiline) {
+                                      DWORD pid, HWND target, bool return_safe) {
     if (!rule || !focus || !tp || rule->kw_len > SNIP_MAX_KEYWORD_UTF16) return false;
     char *tpl = (char *)malloc((size_t)rule->tpl_len + 1u);
     if (!tpl) return false;
@@ -771,7 +817,6 @@ static bool snip_worker_pending_store(SnipWorker *w, const SnipRule *rule,
         g_pending.at_ms = now;
         g_pending.pid = pid;
         g_pending.target = target;
-        g_pending.multiline = multiline;
         g_pending.kw_len = rule->kw_len;
         g_pending.tpl = tpl;
         g_pending.tpl_len = rule->tpl_len;
@@ -790,7 +835,7 @@ static bool snip_worker_pending_store(SnipWorker *w, const SnipRule *rule,
     w->pending.at_ms = now;
     w->pending.pid = pid;
     w->pending.target = target;
-    w->pending.multiline = multiline;
+    w->pending.return_safe = return_safe;
     w->pending.kw_len = rule->kw_len;
     memcpy(w->pending.kw, rule->kw, (size_t)rule->kw_len * sizeof(wchar_t));
     w->pending.kw[rule->kw_len] = 0;
@@ -821,51 +866,11 @@ static void snip_worker_unwatch(SnipWorker *w) {
     w->watched_prop = false;
 }
 
-static void snip_worker_watch_focus(SnipWorker *w, IUIAutomationElement *candidate) {
-    if (!w->uia || !switchblade_mac_ax_is_trusted()) {
-        snip_worker_unwatch(w);
-        return;
-    }
-    // Check the foreground window before calling into UIA so we never poke our own UI thread
-    // (WM_GETOBJECT) or force unsupported apps / password managers to build accessibility trees.
-    HWND fg = GetForegroundWindow();
-    DWORD fg_pid = snip_window_app_pid(fg);
-    if (!fg || fg_pid == 0u || fg_pid == GetCurrentProcessId()) {
-        snip_worker_unwatch(w);
-        return;
-    }
-    char exe[512];
-    if (!snip_exe_for_pid(fg_pid, exe, sizeof(exe)) || snip_exe_class(exe) != SNIP_EXE_SUPPORTED) {
-        snip_worker_unwatch(w);
-        return;
-    }
-
-    IUIAutomationElement *el = NULL;
-    if (candidate) {
-        el = candidate;
-        IUIAutomationElement_AddRef(el);
-    } else if (FAILED(IUIAutomation_GetFocusedElement(w->uia, &el)) || !el) {
-        snip_worker_unwatch(w);
-        return;
-    }
-
-    int pid = 0;
-    if (FAILED(IUIAutomationElement_get_CurrentProcessId(el, &pid)) || pid <= 0 ||
-        (DWORD)pid == GetCurrentProcessId() || (DWORD)pid != fg_pid) {
-        IUIAutomationElement_Release(el);
-        snip_worker_unwatch(w);
-        return;
-    }
-    BOOL is_password = TRUE;
-    if (FAILED(IUIAutomationElement_get_CurrentIsPassword(el, &is_password)) || is_password) {
-        IUIAutomationElement_Release(el);
-        snip_worker_unwatch(w);
-        return;
-    }
-    CONTROLTYPEID control_type = 0;
-    if (FAILED(IUIAutomationElement_get_CurrentControlType(el, &control_type)) ||
-        (control_type != SNIP_UIA_EDIT_CONTROL_TYPE_ID && control_type != SNIP_UIA_DOCUMENT_CONTROL_TYPE_ID)) {
-        IUIAutomationElement_Release(el);
+static void snip_worker_watch_focus(SnipWorker *w) {
+    DWORD pid = snip_window_app_pid(GetForegroundWindow());
+    IUIAutomationElement *el = w->uia && switchblade_mac_ax_is_trusted()
+        ? snip_focused_editor(w, pid, NULL) : NULL;
+    if (!el) {
         snip_worker_unwatch(w);
         return;
     }
@@ -904,52 +909,14 @@ static void snip_worker_match(SnipWorker *w) {
     DWORD fg_pid = snip_window_app_pid(fg);
     if (!fg || fg_pid == 0u || fg_pid == GetCurrentProcessId()) return;
 
-    char exe[512];
-    if (!snip_exe_for_pid(fg_pid, exe, sizeof(exe))) return;
-    if (snip_exe_class(exe) != SNIP_EXE_SUPPORTED) return;
-
-    IUIAutomationElement *focus = NULL;
-    if (FAILED(IUIAutomation_GetFocusedElement(w->uia, &focus)) || !focus) return;
-    int fpid = 0;
-    if (FAILED(IUIAutomationElement_get_CurrentProcessId(focus, &fpid)) || fpid <= 0 || (DWORD)fpid != fg_pid) {
+    bool return_safe = false;
+    IUIAutomationElement *focus = snip_focused_editor(w, fg_pid, &return_safe);
+    if (!focus) return;
+    BOOL same = FALSE;
+    if (!w->watched || FAILED(IUIAutomation_CompareElements(w->uia, w->watched, focus, &same)) || !same) {
         IUIAutomationElement_Release(focus);
         return;
     }
-
-    BOOL is_password = TRUE;
-    if (FAILED(IUIAutomationElement_get_CurrentIsPassword(focus, &is_password)) || is_password) {
-        IUIAutomationElement_Release(focus);
-        return;
-    }
-    BOOL offscreen = FALSE;
-    if (FAILED(IUIAutomationElement_get_CurrentIsOffscreen(focus, &offscreen)) || offscreen) {
-        IUIAutomationElement_Release(focus);
-        return;
-    }
-    BOOL enabled = FALSE;
-    if (FAILED(IUIAutomationElement_get_CurrentIsEnabled(focus, &enabled)) || !enabled) {
-        IUIAutomationElement_Release(focus);
-        return;
-    }
-    CONTROLTYPEID control_type = 0;
-    if (FAILED(IUIAutomationElement_get_CurrentControlType(focus, &control_type)) ||
-        (control_type != SNIP_UIA_EDIT_CONTROL_TYPE_ID && control_type != SNIP_UIA_DOCUMENT_CONTROL_TYPE_ID)) {
-        IUIAutomationElement_Release(focus);
-        return;
-    }
-    // A browser or chat app can present a single-line composer as a Document.
-    bool multiline = control_type == SNIP_UIA_DOCUMENT_CONTROL_TYPE_ID &&
-                     snip_multiline_editor(exe);
-    VARIANT readonly;
-    VariantInit(&readonly);
-    if (SUCCEEDED(IUIAutomationElement_GetCurrentPropertyValue(focus, SNIP_UIA_VALUE_IS_READONLY_PROPERTY_ID, &readonly))) {
-        if (readonly.vt == VT_BOOL && readonly.boolVal != VARIANT_FALSE) {
-            VariantClear(&readonly);
-            IUIAutomationElement_Release(focus);
-            return;
-        }
-    }
-    VariantClear(&readonly);
 
     IUIAutomationTextPattern *tp = snip_text_pattern(focus);
     if (!tp) {
@@ -967,7 +934,7 @@ static void snip_worker_match(SnipWorker *w) {
     }
     if (read_ok) {
         const SnipRule *rule = snip_find_rule(w->rules, tail, tail_len, boundary_known);
-        if (rule && snip_worker_pending_store(w, rule, focus, tp, fg_pid, fg, multiline)) {
+        if (rule && snip_worker_pending_store(w, rule, focus, tp, fg_pid, fg, return_safe)) {
             focus = NULL;
             tp = NULL;
         }
@@ -976,32 +943,22 @@ static void snip_worker_match(SnipWorker *w) {
     if (focus) IUIAutomationElement_Release(focus);
 }
 
+#include "snippet_replace_win.h"
+
 static void snip_worker_apply(SnipWorker *w, const SnipApplyReq *req) {
     if (!w->pending.active || w->pending.seq != req->seq) return;
-    if (snip_candidate_stale(w->pending.at_ms, w->pending.pid, w->pending.target)) {
+    if (!snip_current_target(w)) {
         snip_worker_pending_clear(w);
         return;
     }
     if (req->text_len > SNIP_AUTOEXPAND_MAX || req->cursor_back > SNIP_CURSOR_MAX ||
-        !snip_text_supported((const char *)req->text, (size_t)req->text_len, w->pending.multiline)) {
+        !snip_text_supported((const char *)req->text, (size_t)req->text_len)) {
         snip_worker_pending_clear(w);
         return;
     }
 
     DWORD pid = w->pending.pid;
     HWND target = w->pending.target;
-    IUIAutomationElement *current = NULL;
-    if (FAILED(IUIAutomation_GetFocusedElement(w->uia, &current)) || !current) {
-        snip_worker_pending_clear(w);
-        return;
-    }
-    BOOL same = FALSE;
-    HRESULT hr = IUIAutomation_CompareElements(w->uia, w->pending.focus, current, &same);
-    IUIAutomationElement_Release(current);
-    if (FAILED(hr) || !same) {
-        snip_worker_pending_clear(w);
-        return;
-    }
     wchar_t tail[SNIP_SCAN_MAX_UTF16 + 1u];
     uint32_t tail_len = 0u;
     bool boundary_known = false;
@@ -1014,13 +971,7 @@ static void snip_worker_apply(SnipWorker *w, const SnipApplyReq *req) {
     uint32_t pre_len = tail_len;
 
     w->suppress_until_ms = GetTickCount64() + SNIP_SUPPRESS_MS;
-    bool edited = snip_select_keyword(w->pending.tp, w->pending.kw_len);
-    if (edited) edited = snip_release_modifiers(pid, target);
-    if (edited) {
-        edited = req->text_len > 0u
-            ? snip_type_utf8(req->text, req->text_len, pid, target)
-            : snip_delete_selection(pid, target);
-    }
+    bool edited = snip_replace(w, req);
     if (edited && req->cursor_back > 0u && snip_worker_sleep(20u)) {
         (void)snip_left_arrows(pid, target, req->cursor_back);
     }
@@ -1031,20 +982,14 @@ static void snip_worker_apply(SnipWorker *w, const SnipApplyReq *req) {
 // UIA delivers callbacks on its own MTA threads. Never query UIA, add/remove handlers, or block on
 // worker operations here; just enqueue and wake the dedicated worker thread.
 static void snip_on_focus(IUIAutomationElement *sender) {
-    if (sender) IUIAutomationElement_AddRef(sender);
-    IUIAutomationElement *old = NULL;
-    bool wake = false;
+    (void)sender;
     AcquireSRWLockExclusive(&g_lock);
-    if (!g_stopping && g_host != 0u) {
-        old = g_focus_next;
-        g_focus_next = sender;
+    bool wake = !g_stopping && g_host != 0u;
+    if (wake) {
         g_focus_dirty = true;
-        sender = NULL;
-        wake = true;
+        g_change_dirty = false;
     }
     ReleaseSRWLockExclusive(&g_lock);
-    if (old) IUIAutomationElement_Release(old);
-    if (sender) IUIAutomationElement_Release(sender);
     if (wake) WakeConditionVariable(&g_cv);
 }
 
@@ -1053,6 +998,7 @@ static void snip_on_change(void) {
     AcquireSRWLockExclusive(&g_lock);
     if (!g_stopping && g_host != 0u) {
         g_change_dirty = true;
+        g_change_at_ms = GetTickCount64();
         wake = true;
     }
     ReleaseSRWLockExclusive(&g_lock);
@@ -1210,13 +1156,20 @@ static DWORD WINAPI snip_worker_main(LPVOID arg) {
         bool has_rules = false;
         SnipApplyReq apply_req;
         memset(&apply_req, 0, sizeof(apply_req));
-        IUIAutomationElement *focus_el = NULL;
         bool has_focus = false;
         bool has_change = false;
 
         AcquireSRWLockExclusive(&g_lock);
-        while (!g_stopping && !g_rules_dirty && !g_apply.active && !g_focus_dirty && !g_change_dirty) {
-            (void)SleepConditionVariableSRW(&g_cv, &g_lock, INFINITE, 0u);
+        // Chromium may notify the value before updating the selection. Coalesce
+        // its text and value events and read once after the caret settles.
+        while (!g_stopping && !g_rules_dirty && !g_apply.active && !g_focus_dirty) {
+            DWORD wait = INFINITE;
+            if (g_change_dirty) {
+                uint64_t elapsed = GetTickCount64() - g_change_at_ms;
+                if (elapsed >= 32u) break;
+                wait = 32u - (DWORD)elapsed;
+            }
+            (void)SleepConditionVariableSRW(&g_cv, &g_lock, wait, 0u);
         }
         if (g_stopping) {
             ReleaseSRWLockExclusive(&g_lock);
@@ -1233,12 +1186,10 @@ static DWORD WINAPI snip_worker_main(LPVOID arg) {
             memset(&g_apply, 0, sizeof(g_apply));
         }
         if (g_focus_dirty) {
-            focus_el = g_focus_next;
-            g_focus_next = NULL;
             g_focus_dirty = false;
             has_focus = true;
         }
-        if (g_change_dirty) {
+        if (g_change_dirty && !has_focus && !has_rules && !apply_req.active) {
             g_change_dirty = false;
             has_change = true;
         }
@@ -1255,8 +1206,7 @@ static DWORD WINAPI snip_worker_main(LPVOID arg) {
             free(apply_req.text);
         }
         if (has_focus) {
-            snip_worker_watch_focus(&w, focus_el);
-            if (focus_el) IUIAutomationElement_Release(focus_el);
+            snip_worker_watch_focus(&w);
         }
         if (has_change) {
             snip_worker_match(&w);
@@ -1270,8 +1220,6 @@ done:
     snip_self_clear(&w);
 
     AcquireSRWLockExclusive(&g_lock);
-    IUIAutomationElement *leftover_focus = g_focus_next;
-    g_focus_next = NULL;
     g_focus_dirty = false;
     SnipRuleSet *leftover_rules = g_rules_next;
     g_rules_next = NULL;
@@ -1282,7 +1230,6 @@ done:
     g_worker_exited = true;
     ReleaseSRWLockExclusive(&g_lock);
 
-    if (leftover_focus) IUIAutomationElement_Release(leftover_focus);
     snip_free_rules(leftover_rules);
     free(leftover_tpl);
     free(leftover_apply);
@@ -1447,7 +1394,6 @@ uint64_t switchblade_mac_snippets_apply(uint64_t host, const uint8_t *text, uint
     uint64_t at_ms = 0u;
     DWORD pid = 0u;
     HWND target = NULL;
-    bool multiline = false;
     char *old_tpl = NULL;
 
     AcquireSRWLockExclusive(&g_lock);
@@ -1457,17 +1403,15 @@ uint64_t switchblade_mac_snippets_apply(uint64_t host, const uint8_t *text, uint
         at_ms = g_pending.at_ms;
         pid = g_pending.pid;
         target = g_pending.target;
-        multiline = g_pending.multiline;
     }
     if (g_pending.taken) old_tpl = snip_pending_ui_take_clear_locked();
     ReleaseSRWLockExclusive(&g_lock);
     free(old_tpl);
 
     if (!have || snip_candidate_stale(at_ms, pid, target)) return 0u;
-    // Refuse before touching the selection: Tabs/C0 controls would act as focus/submit shortcuts,
-    // and a line break in a single-line field could submit a message or form.
+    // Refuse controls that can act as shortcuts before touching the selection.
     if (text_len > SNIP_AUTOEXPAND_MAX || cursor_back > SNIP_CURSOR_MAX ||
-        !snip_text_supported((const char *)text, (size_t)text_len, multiline)) {
+        !snip_text_supported((const char *)text, (size_t)text_len)) {
         return 0u;
     }
 
