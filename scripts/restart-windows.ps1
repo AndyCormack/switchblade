@@ -49,11 +49,10 @@ $start.WorkingDirectory = $folder
 $start.UseShellExecute = $false
 $start.CreateNoWindow = $true
 $start.WindowStyle = 'Hidden'
-foreach ($setting in 'SWITCHBLADE_SNIPPET_PASTE','SWITCHBLADE_SCREENSHOT_DIR') {
-    $value = [Environment]::GetEnvironmentVariable($setting, 'User')
-    if ($value) { $start.Environment[$setting] = $value }
-    else { $null = $start.Environment.Remove($setting) }
-}
+$setting = 'SWITCHBLADE_SNIPPET_PASTE'
+$value = [Environment]::GetEnvironmentVariable($setting, 'User')
+if ($value) { $start.Environment[$setting] = $value }
+else { $null = $start.Environment.Remove($setting) }
 foreach ($name in @($start.Environment.Keys)) {
     if ($name -like 'GIT_*') { $null = $start.Environment.Remove($name) }
 }

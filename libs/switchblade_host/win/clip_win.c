@@ -1424,24 +1424,16 @@ static bool clip_decode_image(const uint8_t *data, size_t len, ClipDecoded *out)
     return ok;
 }
 
-// ShareX's Copy File action supplies a path, not pixels. Only snapshot one
-// local image. Don't follow directory junctions or hydrate cloud placeholders.
+// File copies supply a path. Avoid network reads, directory junctions and cloud downloads.
 static bool clip_local_image_path(wchar_t *path) {
     if (!((path[0] >= L'A' && path[0] <= L'Z') || (path[0] >= L'a' && path[0] <= L'z')) ||
         path[1] != L':' || path[2] != L'\\' || wcspbrk(path + 3, L":/*?")) return false;
     const wchar_t *ext = wcsrchr(path, L'.');
     if (!ext || (_wcsicmp(ext, L".jpg") && _wcsicmp(ext, L".jpeg") &&
                  _wcsicmp(ext, L".png") && _wcsicmp(ext, L".bmp"))) return false;
-    // The clipboard owner may already have destroyed its temporary window.
-    // Never read an arbitrary file supplied by another application.
-    wchar_t dir[CLIP_PATH_CAP];
-    DWORD n = GetEnvironmentVariableW(L"SWITCHBLADE_SCREENSHOT_DIR", dir, ARRAYSIZE(dir));
-    if (!n || n >= ARRAYSIZE(dir)) return false;
-    while (n && dir[n - 1] == L'\\') n--;
-    if (n <= 3 || wcslen(path) <= n || path[n] != L'\\' ||
-        CompareStringOrdinal(path, (int)n, dir, (int)n, TRUE) != CSTR_EQUAL) return false;
     wchar_t root[] = {path[0], L':', L'\\', 0};
-    if (GetDriveTypeW(root) != DRIVE_FIXED) return false;
+    UINT drive = GetDriveTypeW(root);
+    if (drive != DRIVE_FIXED && drive != DRIVE_REMOVABLE && drive != DRIVE_RAMDISK && drive != DRIVE_CDROM) return false;
     for (wchar_t *part = path + 3; ; ) {
         wchar_t *slash = wcschr(part, L'\\');
         if (slash && (slash == part || slash[-1] == L'.' || slash[-1] == L' ')) return false;

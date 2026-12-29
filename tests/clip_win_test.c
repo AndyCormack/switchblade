@@ -515,7 +515,7 @@ static void test_image_poll_busy_toctou_and_private_write(void) {
     CHECK(clip_seen_seq() == 11u);
 }
 
-static void test_copied_screenshot(void) {
+static void test_copied_image_file(void) {
     reset_all();
     static const uint8_t bmp[62] = {
         'B','M',62,0,0,0,0,0,0,0,54,0,0,0,40,0,0,0,2,0,0,0,1,0,0,0,1,0,24,
@@ -523,7 +523,7 @@ static void test_copied_screenshot(void) {
     };
     wchar_t temp[MAX_PATH], path[MAX_PATH];
     CHECK(GetTempPathW(ARRAYSIZE(temp), temp) < ARRAYSIZE(temp));
-    CHECK(swprintf(path, ARRAYSIZE(path), L"%lssb-test-%lu.bmp", temp, GetCurrentProcessId()) > 0);
+    CHECK(swprintf(path, ARRAYSIZE(path), L"%lssb-test-%lu.txt", temp, GetCurrentProcessId()) > 0);
     HANDLE file = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
     CHECK(file != INVALID_HANDLE_VALUE);
     if (file == INVALID_HANDLE_VALUE) return;
@@ -536,11 +536,17 @@ static void test_copied_screenshot(void) {
     wcscpy(drop.names, path);
     uint8_t out[512] = {0};
     const uint8_t *dir = (const uint8_t *)"C:/tmp/clip-images";
-    SetEnvironmentVariableW(L"SWITCHBLADE_SCREENSHOT_DIR", NULL);
-    CHECK(!clip_local_image_path(path));
-    SetEnvironmentVariableW(L"SWITCHBLADE_SCREENSHOT_DIR", L"C:\\OtherFolder");
-    CHECK(!clip_local_image_path(path));
-    SetEnvironmentVariableW(L"SWITCHBLADE_SCREENSHOT_DIR", temp);
+    fake_put_bytes(CF_HDROP, &drop, sizeof(drop));
+    CHECK(!switchblade_mac_clipboard_poll_image(42, dir, strlen((const char *)dir), out, sizeof(out)));
+    CHECK(!g_fake_private_writes);
+    reset_all();
+    wcscpy(wcsrchr(drop.names, L'.'), L".bmp");
+    if (!MoveFileW(path, drop.names)) {
+        CHECK(false);
+        DeleteFileW(path);
+        return;
+    }
+    wcscpy(path, drop.names);
     wcscpy(drop.names + wcslen(path) + 1, path);
     fake_put_bytes(CF_HDROP, &drop, sizeof(drop));
     CHECK(!switchblade_mac_clipboard_poll_image(42, dir, strlen((const char *)dir), out, sizeof(out)));
@@ -575,8 +581,6 @@ static void test_copied_screenshot(void) {
     }
     CHECK(!clip_local_image_path(L"\\\\remote\\share\\shot.jpg"));
     CHECK(!clip_local_image_path(L"C:\\files\\note.txt:shot.png"));
-    CHECK(!clip_local_image_path(L"C:\\files\\note.txt"));
-    SetEnvironmentVariableW(L"SWITCHBLADE_SCREENSHOT_DIR", NULL);
 }
 
 static void test_integrity_helper(void) {
@@ -715,7 +719,7 @@ int main(void) {
     test_open_backoff_busy_and_toctou();
     test_secret_markers_and_owner_hwnd();
     test_image_poll_busy_toctou_and_private_write();
-    test_copied_screenshot();
+    test_copied_image_file();
     test_listener_wake_retry_and_teardown();
     test_busy_text_not_swallowed_by_image_poll();
     test_integrity_helper();
