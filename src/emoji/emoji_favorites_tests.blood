@@ -133,15 +133,15 @@ test "skin-tone variants round-trip verbatim and resolve cleanly without duplica
 
 test "zero favorites leaves Emoji viewport, layout, and hit-testing completely unchanged" {
     let flat = emoji_list_viewport_ex(200, false)
-    let sec0 = emoji_list_viewport_sectioned(200, false, 0)
+    let sec0 = emoji_list_viewport_sectioned(200, false, EmojiSections {})
     assert sec0.sections.len() == 0
     assert sec0.count == flat.count && sec0.top == flat.top && sec0.h == flat.h
     assert sec0.max_scroll() == flat.max_scroll() && sec0.row_y(18.0, 3) == flat.row_y(18.0, 3)
-    assert hit_test_emoji_tile_sectioned(EMOJI_GRID_X + 10.0, 118.0, 18.0, 200, false, 0) == hit_test_emoji_tile(EMOJI_GRID_X + 10.0, 118.0, 18.0, 200, false)
-    assert hit_test_emoji_tile_sectioned(EMOJI_GRID_X + 10.0, 106.0, 18.0, 200, false, 0) is .None
+    assert hit_test_emoji_tile_sectioned(EMOJI_GRID_X + 10.0, 118.0, 18.0, 200, false, EmojiSections {}) == hit_test_emoji_tile(EMOJI_GRID_X + 10.0, 118.0, 18.0, 200, false)
+    assert hit_test_emoji_tile_sectioned(EMOJI_GRID_X + 10.0, 106.0, 18.0, 200, false, EmojiSections {}) is .None
 
     let flat_d = emoji_list_viewport_ex(40, true)
-    let sec0_d = emoji_list_viewport_sectioned(40, true, 0)
+    let sec0_d = emoji_list_viewport_sectioned(40, true, EmojiSections {})
     assert sec0_d.sections.len() == 0 && sec0_d.top == flat_d.top && sec0_d.max_scroll() == flat_d.max_scroll()
 }
 
@@ -151,7 +151,7 @@ test "sectioned Emoji grid navigation handles partial Favorites rows, boundaries
     let ctrl = KeyMods { ctrl: true }
     // 3 favorites (row 0: idx 0..3) + 20 remaining (row 1: 3..11, row 2: 11..19, row 3: 19..23).
     let cnt: u64 = 23
-    let fav: u64 = 3
+    let fav = EmojiSections { favorites: 3 }
     assert emoji_grid_row_count(cnt, fav) == 4
     assert emoji_tile_row_col(2, fav) == (0, 2)
     assert emoji_tile_row_col(3, fav) == (1, 0)
@@ -182,31 +182,28 @@ test "sectioned Emoji grid navigation handles partial Favorites rows, boundaries
     assert step_emoji_index_sectioned(0, cnt, fav, 1, 2, KEY_UP, plain) == 18
 
     // Multi-row Favorites (10 favorites: row 0 = 0..8, row 1 = 8..10; All starts at row 2 = 10..).
-    assert emoji_grid_row_count(20, 10) == 4
-    assert step_emoji_index_sectioned(5, 20, 10, 0, 4, KEY_DOWN, plain) == 9
-    assert step_emoji_index_sectioned(9, 20, 10, 0, 4, KEY_DOWN, plain) == 11
-    assert step_emoji_index_sectioned(15, 20, 10, 0, 4, KEY_UP, plain) == 9
+    assert emoji_grid_row_count(20, EmojiSections { favorites: 10 }) == 4
+    assert step_emoji_index_sectioned(5, 20, EmojiSections { favorites: 10 }, 0, 4, KEY_DOWN, plain) == 9
+    assert step_emoji_index_sectioned(9, 20, EmojiSections { favorites: 10 }, 0, 4, KEY_DOWN, plain) == 11
+    assert step_emoji_index_sectioned(15, 20, EmojiSections { favorites: 10 }, 0, 4, KEY_UP, plain) == 9
 }
 
-test "Favorites section orders ahead of combos and recents, renders headers, and hit-tests cleanly" {
+test "Favorites section orders ahead of combos, renders headers, and hit-tests cleanly" {
     provide { std.sys.Host, AppTest } {
         let host = HostHandle { raw: 0 }
         let vs = LauncherViewState.new()
         let st = ef_launcher(host)
         let total = st.catalog.emoji_hits.len()
-        UsageStore.record_launch(mut st.catalog.usage, emoji_usage_key("🎉"), "", 1764590400)
         assert EmojiFavoriteStore.add(mut st.catalog.emoji_favorites, "🚀")
         assert EmojiFavoriteStore.add(mut st.catalog.emoji_favorites, "#️⃣")
         app_rebuild_emoji_rows(mut st, host, 1764590400)
 
         assert st.catalog.emoji_hits.len() == total
-        assert emoji_fav_section_count(st) == 2
+        assert emoji_sections(st).favorites == 2
         assert st.catalog.emojis[st.catalog.emoji_hits[0].emoji_idx].glyph == "🚀"
         assert st.catalog.emojis[st.catalog.emoji_hits[1].emoji_idx].glyph == "#️⃣"
-        // Saved combos follow immediately in All, then recent picks.
+        // Saved combos follow immediately in All.
         assert st.catalog.emojis[st.catalog.emoji_hits[2].emoji_idx].category == EmojiCategory.Combos
-        let party_i = ef_find_hit(st, "🎉") ?? 9999
-        assert party_i == 6
 
         let snap = ef_snapshot(mut vs, st)
         assert snap.audit_warnings.len() == 0
@@ -215,17 +212,17 @@ test "Favorites section orders ahead of combos and recents, renders headers, and
         let lv = emoji_viewport_for(st)
         assert lv.sections.len() == 2 && lv.sections[0].title == "Favorites" && lv.sections[1].title == "All" && lv.sections[1].start_row == 1
         // Section headers and empty trailing slots on the Favorites row do not hit any tile.
-        assert hit_test_emoji_tile_sectioned(EMOJI_GRID_X + 10.0, lv.header_y(0.0, 0) + 8.0, 0.0, total, false, 2) is .None
-        assert hit_test_emoji_tile_sectioned(EMOJI_GRID_X + 10.0, lv.header_y(0.0, 1) + 8.0, 0.0, total, false, 2) is .None
+        assert hit_test_emoji_tile_sectioned(EMOJI_GRID_X + 10.0, lv.header_y(0.0, 0) + 8.0, 0.0, total, false, emoji_sections(st)) is .None
+        assert hit_test_emoji_tile_sectioned(EMOJI_GRID_X + 10.0, lv.header_y(0.0, 1) + 8.0, 0.0, total, false, emoji_sections(st)) is .None
         let empty_slot = emoji_tile_rect(lv, 0.0, 0, 2)
-        assert hit_test_emoji_tile_sectioned(empty_slot.x + 10.0, empty_slot.y + 10.0, 0.0, total, false, 2) is .None
+        assert hit_test_emoji_tile_sectioned(empty_slot.x + 10.0, empty_slot.y + 10.0, 0.0, total, false, emoji_sections(st)) is .None
         // Exact tile hits for Favorites and All, both at rest and scrolled.
         let fav1 = emoji_tile_rect(lv, 0.0, 0, 1)
         let all0 = emoji_tile_rect(lv, 0.0, 1, 0)
-        assert hit_test_emoji_tile_sectioned(fav1.x + 10.0, fav1.y + 10.0, 0.0, total, false, 2) == Option<u64>.Some(1)
-        assert hit_test_emoji_tile_sectioned(all0.x + 10.0, all0.y + 10.0, 0.0, total, false, 2) == Option<u64>.Some(2)
+        assert hit_test_emoji_tile_sectioned(fav1.x + 10.0, fav1.y + 10.0, 0.0, total, false, emoji_sections(st)) == Option<u64>.Some(1)
+        assert hit_test_emoji_tile_sectioned(all0.x + 10.0, all0.y + 10.0, 0.0, total, false, emoji_sections(st)) == Option<u64>.Some(2)
         let all0_s = emoji_tile_rect(lv, 40.0, 1, 0)
-        assert hit_test_emoji_tile_sectioned(all0_s.x + 10.0, all0_s.y + 10.0, 40.0, total, false, 2) == Option<u64>.Some(2)
+        assert hit_test_emoji_tile_sectioned(all0_s.x + 10.0, all0_s.y + 10.0, 40.0, total, false, emoji_sections(st)) == Option<u64>.Some(2)
 
         // Clicking a tile in the All section selects and pastes that exact tile.
         app_emoji_click(mut st, mut vs, host, all0.x + 20.0, all0.y + 20.0, 0, 100)
@@ -234,8 +231,90 @@ test "Favorites section orders ahead of combos and recents, renders headers, and
         // Filtering by a query drops the Favorites section header.
         app_set_query_plain(mut st, "rocket")
         app_rebuild_emoji_rows(mut st, host, 1764590400)
-        assert emoji_fav_section_count(st) == 0 && emoji_viewport_for(st).sections.len() == 0
+        assert emoji_sections(st).favorites == 0 && emoji_viewport_for(st).sections.len() == 0
     }
+}
+
+test "Emoji frequency starts with one pick and counts outrank recency after reload" {
+    provide { std.sys.Host, AppTest } {
+        let host = HostHandle { raw: 0 }
+        let vs = LauncherViewState.new()
+        let st = ef_launcher(host)
+        assert emoji_sections(st).frequent == 0
+        st.selected = ef_find_hit(st, "🚀") ?? 0
+        app_exec_emoji_action(mut st, host, RowActionKind.CopyName, 1)
+        assert st.catalog.usage.stats.len() == 0
+        app_exec_emoji_action(mut st, host, RowActionKind.CopyResult, 2)
+        assert st.selected == 0
+        assert emoji_sections(st).frequent == 1 && ef_find_hit(st, "🚀") == Option<u64>.Some(0)
+        st.selected = 0
+        app_exec_emoji_action(mut st, host, RowActionKind.CopyEmoji, 3)
+        let later = now_epoch_s() + 90 * 86400
+        UsageStore.record_launch(mut st.catalog.usage, emoji_usage_key("🔥"), "", later)
+        st.catalog.usage = UsageStore.decode_tsv(UsageStore.encode_tsv(st.catalog.usage))
+        assert EmojiFavoriteStore.add(mut st.catalog.emoji_favorites, "🎉")
+        app_rebuild_emoji_rows(mut st, host, later)
+        let groups = emoji_sections(st)
+        assert groups.frequent == 2 && groups.favorites == 1
+        assert ef_find_hit(st, "🚀") == Option<u64>.Some(0)
+        assert ef_find_hit(st, "🔥") == Option<u64>.Some(1)
+        assert ef_find_hit(st, "🎉") == Option<u64>.Some(2)
+        let snap = ef_snapshot(mut vs, st)
+        assert snap.audit_warnings.len() == 0
+        assert ef_has_run_text(vs, "Frequently Used") && ef_has_run_text(vs, "Favorites") && ef_has_run_text(vs, "All")
+        let n = st.catalog.emoji_hits.len()
+        let lv = emoji_viewport_for(st)
+        assert lv.sections.len() == 3
+        assert emoji_tile_at(0, 2, n, groups) is .None
+        assert emoji_grid_move_sectioned(1, n, groups, 0, 1) == 2
+        assert emoji_grid_move_sectioned(2, n, groups, 0, 1) == 3
+        for i in 0..4 {
+            let (row, col) = emoji_tile_row_col(i, groups)
+            let tile = emoji_tile_rect(lv, 0.0, row, col)
+            assert hit_test_emoji_tile_sectioned(tile.x + 8.0, tile.y + 8.0, 0.0, n, false, groups) == Option<u64>.Some(i)
+        }
+        app_set_query_plain(mut st, "rocket")
+        app_rebuild_emoji_rows(mut st, host, later)
+        assert emoji_sections(st).frequent == 0 && emoji_viewport_for(st).sections.len() == 0
+    }
+}
+
+test "Legacy picks count once and only two rows of emoji outrank the full grid" {
+    provide { std.sys.Host, AppTest } {
+        let host = HostHandle { raw: 0 }
+        let st = ef_launcher(host)
+        let total = st.catalog.emoji_hits.len()
+        let key = emoji_usage_key("🚀")
+        st.catalog.usage = UsageStore.decode_tsv("# switchblade-usage v2\nU\t$key\t1764590400\n")
+        app_rebuild_emoji_rows(mut st, host, 1764590400)
+        assert emoji_sections(st).frequent == 1 && ef_find_hit(st, "🚀") == Option<u64>.Some(0)
+        assert st.catalog.usage.stats[0].picks == 1
+        for glyph in ["😂", "😅", "😁", "✅", "👌", "😘", "🙃", "😊", "💪", "😭", "🙏", "🎁", "🔥", "💡", "🌈", "🌱", "✨", "🦆"] {
+            UsageStore.record_launch(mut st.catalog.usage, emoji_usage_key(glyph), "", 1764590500)
+        }
+        UsageStore.record_launch(mut st.catalog.usage, key, "", 1764590500)
+        app_rebuild_emoji_rows(mut st, host, 1764590500)
+        assert emoji_sections(st).frequent == EMOJI_COLS * 2
+        assert st.catalog.emoji_hits.len() == total && ef_find_hit(st, "🚀") == Option<u64>.Some(0)
+        assert emoji_tile_row_col(EMOJI_COLS * 2, emoji_sections(st)) == (2, 0)
+    }
+}
+
+test "Emoji highlights reverse without blocking motion and snap for reduced motion" {
+    let vs = LauncherViewState.new()
+    emoji_motion_frame(mut vs, true, 1.0)
+    assert emoji_tile_lift(mut vs, 0, 9, true) == 0.0
+    emoji_motion_frame(mut vs, true, 1.025)
+    let halfway = emoji_tile_lift(mut vs, 0, 9, true)
+    assert halfway > 0.0 && halfway < 1.0
+    assert emoji_tile_lift(mut vs, 0, 9, false) == halfway
+    assert emoji_row_arrival(mut vs, 0) > emoji_row_arrival(mut vs, 2)
+    vs.frame_snap = true
+    vs.any_active = false
+    emoji_motion_frame(mut vs, true, 1.03)
+    assert emoji_tile_lift(mut vs, 0, 9, false) == 0.0
+    assert emoji_tile_lift(mut vs, 1, 5, true) == 1.0
+    assert emoji_row_arrival(mut vs, 4) == 1.0 && !vs.any_active
 }
 
 test "⌘K labels and ⌘P shortcut pin and unpin individual emojis, ignoring combos and active drafts" {
@@ -261,7 +340,7 @@ test "⌘K labels and ⌘P shortcut pin and unpin individual emojis, ignoring co
         // ⌘P with ⌘K closed pins 🔥, moves it to Favorites[0], and updates the ⌘K label to Unpin Favorite.
         app_handle_key(mut st, mut vs, host, 'p', MOD_CMD, 20)
         assert st.catalog.emoji_favorites.items.len() == 1 && st.catalog.emoji_favorites.items[0] == "🔥"
-        assert st.selected == 0 && emoji_fav_section_count(st) == 1
+        assert st.selected == 0 && emoji_sections(st).favorites == 1
         assert st.overlay.toast == "Pinned 🔥 Fire"
         let acts1 = build_emoji_mode_actions(st)
         let pin1 = acts1.find_index(|a: RowAction| -> bool { a.kind is RowActionKind.ToggleFavorite }) ?? 99
@@ -279,7 +358,7 @@ test "⌘K labels and ⌘P shortcut pin and unpin individual emojis, ignoring co
         assert st.overlay.actions.open
         app_handle_key(mut st, mut vs, host, 'p', MOD_CMD, 50)
         assert !st.overlay.actions.open
-        assert st.catalog.emoji_favorites.items.len() == 0 && emoji_fav_section_count(st) == 0
+        assert st.catalog.emoji_favorites.items.len() == 0 && emoji_sections(st).favorites == 0
         assert st.overlay.toast == "Unpinned 🔥 Fire"
     }
 }

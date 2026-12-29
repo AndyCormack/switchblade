@@ -1,0 +1,52 @@
+namespace switchblade
+
+priv fn app_refresh_emoji_pick(mut st: LauncherState, host: HostHandle, glyph: str) needs { Lookup, std.sys.Clock } {
+    if !st.visible || !(st.mode is ViewMode.Emoji) || std.text.trim(st.query).len() != 0 { return () }
+    if st.selected >= st.catalog.emoji_hits.len() { return () }
+    let idx = st.catalog.emoji_hits[st.selected].emoji_idx
+    if st.catalog.emojis[idx].category == EmojiCategory.Combos || st.catalog.emojis[idx].glyph != glyph { return () }
+    app_rebuild_emoji_rows(mut st, host, now_epoch_s())
+    for i: u64 in 0..st.catalog.emoji_hits.len() {
+        if st.catalog.emoji_hits[i].emoji_idx == idx {
+            st.selected = i
+            let (row, _) = emoji_tile_row_col(i, emoji_sections(st))
+            let lv = emoji_viewport_for(st)
+            st.scroll_y = lv.reveal(lv.clamp(st.scroll_y), row)
+            break
+        }
+    }
+}
+
+priv fn app_copy_emoji_pick(mut st: LauncherState, host: HostHandle, glyph: str, now_ns: u64) needs { AppServices, std.sys.Clock } {
+    if !host_write_clipboard_as(host, glyph, ClipboardWriteKind.Standard) {
+        return app_set_toast(mut st, "Couldn’t copy to clipboard", now_ns)
+    }
+    UsageStore.record_launch(mut st.catalog.usage, emoji_usage_key(glyph), st.query, now_epoch_s())
+    save_usage_store(st.home, st.catalog.usage)
+    app_refresh_emoji_pick(mut st, host, glyph)
+    app_set_toast(mut st, "Copied $glyph", now_ns)
+    host_haptic(host, HapticKind.Alignment)
+}
+
+/// Keep two rows of shortcuts. Equal counts retain the picker's existing usage order.
+priv fn emoji_apply_frequency(catalog: Vec<EmojiEntry>, move hits: Vec<EmojiHit>, pinned: u64, usage: UsageStore) -> (Vec<EmojiHit>, u64) {
+    if usage.stats.len() == 0 { return (hits, 0) }
+    let top: Vec<EmojiHit> = []
+    for hit in hits {
+        let e = catalog[hit.emoji_idx]
+        if e.category == EmojiCategory.Combos { continue }
+        if usage.stat_keys.get_view_str(e.usage_key) is .Some(ids) && ids.len() > 0 {
+            let picks = usage.stats[ids[0]].picks
+            top.insert_top_k(move EmojiHit { emoji_idx: hit.emoji_idx, score: picks }, EMOJI_COLS * 2, |a: EmojiHit, b: EmojiHit| -> bool { a.score > b.score })
+        }
+    }
+    let n = top.len()
+    if n == 0 { return (hits, 0) }
+    // A pinned emoji keeps its manual position even when it also earns a shortcut.
+    for i in 0..hits.len() {
+        let idx = hits[i].emoji_idx
+        let shown = for j in 0..n { if top[j].emoji_idx == idx { break true } } else { false }
+        if i < pinned || !shown { top.push(hits[i]) }
+    }
+    (top, n)
+}

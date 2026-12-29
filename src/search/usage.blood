@@ -21,6 +21,8 @@ priv const USAGE_MAX_AFF_ROWS: u64 = 2048
 pub struct UsageStat {
     pub key: str
     pub rank_ts: f64
+    /// Older files preserve the fact of a pick, but only store a decayed score.
+    pub picks: u64 = 1
 }
 
 /// Decayed per-full-query affinity stored as one rank timestamp (capped at S_max = 8.0).
@@ -157,6 +159,7 @@ pub fn UsageStore.record_launch(mut u: UsageStore, raw_key: str, query: str, now
             let cur_s = usage_score_at(u.stats[i].rank_ts, now_s, USAGE_H_GLOBAL_S)
             let next_s = cur_s + 1.0
             u.stats[i].rank_ts = now_f + USAGE_H_GLOBAL_S * usage_log2(next_s)
+            if u.stats[i].picks < std.u64.MAX { u.stats[i].picks += 1 }
         }
         .None => {
             usage_index_add(mut u.stat_keys, key, u.stats.len())
@@ -431,6 +434,12 @@ priv fn usage_push_stat_tsv(mut buf: std.bytes.Bytes, s: UsageStat) {
     buf.push_str("U\t")
     tsv_push_escaped(mut buf, s.key)
     buf.push_str("\t$ts_i\n")
+    if s.picks > 1 && s.key.starts_with("emoji:") {
+        let picks = s.picks
+        buf.push_str("E\t")
+        tsv_push_escaped(mut buf, s.key)
+        buf.push_str("\t$picks\n")
+    }
 }
 
 priv fn usage_push_aff_tsv(mut buf: std.bytes.Bytes, a: QueryAffinity) {
@@ -442,7 +451,7 @@ priv fn usage_push_aff_tsv(mut buf: std.bytes.Bytes, a: QueryAffinity) {
     buf.push_str("\t$ts_i\n")
 }
 
-/// Encode UsageStore as v2 TSV (U global rows, A query-affinity rows), retaining highest-scoring rows above caps.
+/// v2 TSV uses U for global usage, E for optional emoji counts, and A for query affinity.
 pub fn UsageStore.encode_tsv(u: UsageStore) -> str {
     let buf = std.bytes.Bytes.with_capacity(1024)
     buf.push_str("# switchblade-usage v2\n")
@@ -512,6 +521,12 @@ priv fn usage_decode_line(mut u: UsageStore, line: str) {
     if fields.len() == 3 && fields[0] == "U" {
         let ts = usage_parse_i64(fields[2]) ?? return ()
         usage_upsert_stat(mut u, normalize_usage_key(tsv_unescape(fields[1])), ts.to_f64())
+    } else if fields.len() == 3 && fields[0] == "E" {
+        let key = tsv_unescape(fields[1])
+        if !key.starts_with("emoji:") { return () }
+        let picks = usage_parse_u64(fields[2]) ?? return ()
+        let ids = u.stat_keys.get(key) ?? return ()
+        if ids.len() > 0 { u.stats[ids[0]].picks = std.num.max(u.stats[ids[0]].picks, picks) }
     } else if fields.len() == 4 && fields[0] == "A" {
         let ts = usage_parse_i64(fields[3]) ?? return ()
         let q = tsv_unescape(fields[1])

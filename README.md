@@ -27,6 +27,7 @@ Linux needs glibc 2.38 or newer (`getconf GNU_LIBC_VERSION`). Make the AppImage 
 - **Windows:** snap windows into place and switch between them.
 - **Storage and Uninstall** (macOS): see what fills your disk, and remove apps with the files they leave behind.
 - **Everyday tools:** emoji, snippets, Quicklinks, translation, weather and timers.
+  After your first emoji pick, Frequently Used shows up to 16 emoji by local pick count. Older history counts once per emoji. Search hides the section.
 - **Extensions:** add commands with a text file, or write sandboxed WebAssembly plugins in Blood.
 - **Command line:** script the launcher with `switchblade ctl`, or connect an agent with `switchblade mcp`.
 

@@ -389,7 +389,7 @@ priv fn app_exec_root_action(mut st: LauncherState, mut vs: LauncherViewState, h
         }
         RowActionKind.CopyEmoji => if rkind is DisplayRowKind.Emoji {
             let remoji = st.rows[row_idx].emoji_glyph.clone()
-            root_copy_haptic(mut st, host, remoji, "Copied $remoji", now_ns)
+            app_copy_emoji_pick(mut st, host, remoji, now_ns)
         }
         RowActionKind.ConfigureHotkey | RowActionKind.ClearHotkey | RowActionKind.ClearAlias => {
             let row = st.rows[row_idx]

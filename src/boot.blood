@@ -475,6 +475,13 @@ pub fn app_boot(host: HostHandle, args: Vec<str>, options: CliOptions, reuse_hos
                 vs.ptr_x = PANEL_W * 0.5
                 vs.ptr_y = calendar_field_rect(1).y + PAD_INNER
             }
+        } else if options.demo && st.mode is ViewMode.Emoji && options.proof_card == "emoji-frequent" {
+            let now = now_epoch_s()
+            for glyph in ["😂", "😅", "😁", "✅", "👌", "❤️", "😘", "🙃", "🫠", "😊", "💪", "😭", "🙏", "🎁"] {
+                UsageStore.record_launch(mut st.catalog.usage, emoji_usage_key(glyph), "", now)
+            }
+            UsageStore.record_launch(mut st.catalog.usage, emoji_usage_key("😂"), "", now)
+            app_rebuild_emoji_rows(mut st, host, now)
         } else if options.proof_card == "combo" {
             app_open_emoji_combo_editor(mut st, "🌍👨‍🚀🔫👨‍🚀")
         } else if options.proof_card == "combo-new" {

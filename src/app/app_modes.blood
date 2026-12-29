@@ -263,10 +263,13 @@ priv fn app_rebuild_emoji_rows(mut st: LauncherState, host: HostHandle, now_s: i
     let hits = search_emojis(st.catalog.emojis, st.query, st.catalog.usage, now_s, emoji_limit)
     if trimmed.len() == 0 {
         let (ordered, fav_cnt) = emoji_apply_favorites(st.catalog.emojis, move hits, st.catalog.emoji_favorites)
-        st.catalog.emoji_hits = ordered
+        let (gallery, frequent) = emoji_apply_frequency(st.catalog.emojis, move ordered, fav_cnt, st.catalog.usage)
+        st.catalog.emoji_hits = gallery
+        st.catalog.emoji_frequent_count = frequent
         st.catalog.emoji_fav_count = fav_cnt
     } else {
         st.catalog.emoji_hits = hits
+        st.catalog.emoji_frequent_count = 0
         st.catalog.emoji_fav_count = 0
     }
     if emoji_semantic_wanted(trimmed, st.catalog.emoji_hits.len()) {
@@ -309,8 +312,7 @@ priv fn app_exec_emoji_action(mut st: LauncherState, host: HostHandle, action: R
             }
             RowActionKind.CopyEmoji => {
                 let glyph = st.catalog.emojis[idx].glyph.clone()
-                app_copy_to_clipboard(mut st, host, glyph, "Copied $glyph", now_ns)
-                host_haptic(host, HapticKind.Alignment)
+                app_copy_emoji_pick(mut st, host, glyph, now_ns)
             }
             RowActionKind.CopyResult => {
                 let ukey = st.catalog.emojis[idx].usage_key.clone()
@@ -320,6 +322,7 @@ priv fn app_exec_emoji_action(mut st: LauncherState, host: HostHandle, action: R
                 save_usage_store(st.home, st.catalog.usage)
                 host_haptic(host, HapticKind.Alignment)
                 app_paste_back_text(mut st, host, glyph, "$glyph $name", true, now_ns)
+                app_refresh_emoji_pick(mut st, host, glyph)
             }
             _ => ()
         }

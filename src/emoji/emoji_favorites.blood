@@ -1,6 +1,6 @@
 /// Favorite individual emojis: persisted in `emoji-favorites.tsv` (one escaped glyph per line,
 /// preserving insertion order and deduplicating), plus the shared sectioned-grid geometry for the
-/// `Favorites` / `All` layout shown on an empty Emoji picker query when at least one favorite exists.
+/// optional Frequently Used and Favorites sections above the rest of the gallery.
 namespace switchblade
 
 priv const EMOJI_FAVORITES_TSV_HEADER: str = "SWITCHBLADE_EMOJI_FAVORITES_V1"
@@ -182,63 +182,65 @@ priv fn emoji_apply_favorites(catalog: Vec<EmojiEntry>, move hits: Vec<EmojiHit>
     (out, fav_cnt)
 }
 
-/// Number of leading hits currently displayed inside the `Favorites` section (0 while filtering).
-@budget(max_heap_allocs: 0)
-priv fn emoji_fav_section_count(st: LauncherState) -> u64 {
-    std.num.min(st.catalog.emoji_fav_count, st.catalog.emoji_hits.len())
+/// Layout is shared by painting, pointer hits, keyboard movement and accessibility.
+@derive(Copy)
+pub struct EmojiSections {
+    pub frequent: u64 = 0
+    pub favorites: u64 = 0
 }
 
 @budget(max_heap_allocs: 0)
-priv fn emoji_fav_rows(fav_count: u64) -> u64 {
-    (fav_count + EMOJI_COLS - 1) / EMOJI_COLS
+priv fn emoji_sections(st: LauncherState) -> EmojiSections {
+    let frequent = std.num.min(st.catalog.emoji_frequent_count, st.catalog.emoji_hits.len())
+    let favorites = std.num.min(st.catalog.emoji_fav_count, st.catalog.emoji_hits.len() - frequent)
+    EmojiSections { frequent, favorites }
 }
 
-/// Total tile rows across the optional `Favorites` section and the remaining `All` section.
 @budget(max_heap_allocs: 0)
-priv fn emoji_grid_row_count(count: u64, fav_count: u64) -> u64 {
-    let fav = std.num.min(fav_count, count)
-    let rest = count - fav
-    emoji_fav_rows(fav) + (rest + EMOJI_COLS - 1) / EMOJI_COLS
+priv fn emoji_rows(n: u64) -> u64 {
+    (n + EMOJI_COLS - 1) / EMOJI_COLS
 }
 
-/// `(row, col)` of hit `idx` in the sectioned (or flat when `fav_count == 0`) Emoji grid.
 @budget(max_heap_allocs: 0)
-priv fn emoji_tile_row_col(idx: u64, fav_count: u64) -> (u64, u64) {
-    if fav_count == 0 || idx < fav_count {
-        (idx / EMOJI_COLS, idx % EMOJI_COLS)
-    } else {
-        let rel = idx - fav_count
-        (emoji_fav_rows(fav_count) + rel / EMOJI_COLS, rel % EMOJI_COLS)
+priv fn emoji_grid_row_count(count: u64, groups: EmojiSections) -> u64 {
+    emoji_rows(groups.frequent) + emoji_rows(groups.favorites) + emoji_rows(count - groups.frequent - groups.favorites)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn emoji_tile_row_col(idx: u64, groups: EmojiSections) -> (u64, u64) {
+    let row: u64 = 0
+    let pos = idx
+    let sizes: [u64; 2] = [groups.frequent, groups.favorites]
+    for n in sizes {
+        if pos < n { break () }
+        pos -= n
+        row += emoji_rows(n)
     }
+    (row + pos / EMOJI_COLS, pos % EMOJI_COLS)
 }
 
-/// Hit index at `(row, col)`, or `.None` on empty trailing slots of a partial row.
 @budget(max_heap_allocs: 0)
-priv fn emoji_tile_at(row: u64, col: u64, count: u64, fav_count: u64) -> Option<u64> {
-    if col >= EMOJI_COLS || count == 0 { return .None }
-    let fav = std.num.min(fav_count, count)
-    let fav_rows = emoji_fav_rows(fav)
-    if row < fav_rows {
-        let idx = row * EMOJI_COLS + col
-        if idx < fav { .Some(idx) } else { .None }
-    } else {
-        let idx = fav + (row - fav_rows) * EMOJI_COLS + col
-        if idx < count { .Some(idx) } else { .None }
+priv fn emoji_row_bounds(row: u64, count: u64, groups: EmojiSections) -> (u64, u64) {
+    let first: u64 = 0
+    let offset = row
+    let sizes: [u64; 3] = [groups.frequent, groups.favorites, count - groups.frequent - groups.favorites]
+    for n in sizes {
+        let rows = emoji_rows(n)
+        if offset < rows {
+            let start = first + offset * EMOJI_COLS
+            return (start, std.num.min(start + EMOJI_COLS, first + n))
+        }
+        first += n
+        offset -= rows
     }
+    (count, count)
 }
 
-/// Half-open `[start, end)` hit-index range occupied by tile `row`.
 @budget(max_heap_allocs: 0)
-priv fn emoji_row_bounds(row: u64, count: u64, fav_count: u64) -> (u64, u64) {
-    let fav = std.num.min(fav_count, count)
-    let fav_rows = emoji_fav_rows(fav)
-    if row < fav_rows {
-        let s = row * EMOJI_COLS
-        (s, std.num.min(s + EMOJI_COLS, fav))
-    } else {
-        let s = fav + (row - fav_rows) * EMOJI_COLS
-        if s >= count { (count, count) } else { (s, std.num.min(s + EMOJI_COLS, count)) }
-    }
+priv fn emoji_tile_at(row: u64, col: u64, count: u64, groups: EmojiSections) -> Option<u64> {
+    if col >= EMOJI_COLS { return .None }
+    let (start, end) = emoji_row_bounds(row, count, groups)
+    if start + col < end { .Some(start + col) } else { .None }
 }
 
 /// Screen rect of the Emoji tile at `(row, col)` inside `lv`; shared by draw and UI snapshot.
@@ -252,38 +254,36 @@ priv fn emoji_tile_rect(lv: ListViewport, scroll_y: f32, row: u64, col: u64) -> 
     }
 }
 
-/// Emoji grid viewport: identical to `emoji_list_viewport_ex` when `fav_count == 0`, otherwise
-/// sectioned into `Favorites` and (when remaining hits exist) `All`.
-priv fn emoji_list_viewport_sectioned(count: u64, has_draft: bool, fav_count: u64) -> ListViewport {
-    let fav = std.num.min(fav_count, count)
-    if fav == 0 { return emoji_list_viewport_ex(count, has_draft) }
+priv fn emoji_list_viewport_sectioned(count: u64, has_draft: bool, groups: EmojiSections) -> ListViewport {
+    if groups.frequent + groups.favorites == 0 { return emoji_list_viewport_ex(count, has_draft) }
     let top = if has_draft { EMOJI_DRAFT_LIST_TOP } else { LIST_TOP }
-    let fav_rows = emoji_fav_rows(fav)
-    let rows = emoji_grid_row_count(count, fav)
-    let sections: Vec<ListSection> = if fav < count {
-        [ListSection { start_row: 0, title: "Favorites" }, ListSection { start_row: fav_rows, title: "All" }]
-    } else {
-        [ListSection { start_row: 0, title: "Favorites" }]
+    let sections: Vec<ListSection> = []
+    let frequent_rows = emoji_rows(groups.frequent)
+    if groups.frequent > 0 { sections.push(ListSection { start_row: 0, title: "Frequently Used" }) }
+    if groups.favorites > 0 { sections.push(ListSection { start_row: frequent_rows, title: "Favorites" }) }
+    if groups.frequent + groups.favorites < count {
+        sections.push(ListSection { start_row: frequent_rows + emoji_rows(groups.favorites), title: "All" })
     }
+    let rows = emoji_grid_row_count(count, groups)
     ListViewport.standard_ex(top, rows, row_h: EMOJI_TILE_H + EMOJI_GAP, tail_gap: EMOJI_GAP, sections: sections)
 }
 
 /// The active Emoji grid viewport for `st`.
 priv fn emoji_viewport_for(st: LauncherState) -> ListViewport {
-    emoji_list_viewport_sectioned(st.catalog.emoji_hits.len(), emoji_draft_active(st), emoji_fav_section_count(st))
+    emoji_list_viewport_sectioned(st.catalog.emoji_hits.len(), emoji_draft_active(st), emoji_sections(st))
 }
 
-/// Hit-test an emoji tile in the sectioned (or flat when `fav_count == 0`) grid at `scroll_y`.
-priv fn hit_test_emoji_tile_sectioned(px: f32, py: f32, scroll_y: f32, count: u64, has_draft: bool, fav_count: u64) -> Option<u64> {
+/// Hit-test an emoji tile in the sectioned or flat grid at `scroll_y`.
+priv fn hit_test_emoji_tile_sectioned(px: f32, py: f32, scroll_y: f32, count: u64, has_draft: bool, groups: EmojiSections) -> Option<u64> {
     if px < EMOJI_GRID_X { return .None }
-    let lv = emoji_list_viewport_sectioned(count, has_draft, fav_count)
+    let lv = emoji_list_viewport_sectioned(count, has_draft, groups)
     if lv.hit(py, scroll_y) is .Some(row) {
         let cell_w = EMOJI_TILE_W + EMOJI_GAP
         let col = ((px - EMOJI_GRID_X) / cell_w).floor().to_u64()
         let lx = (px - EMOJI_GRID_X) - col.to_f32() * cell_w
         let ly = py - lv.row_y(scroll_y, row)
         if col < EMOJI_COLS && lx < EMOJI_TILE_W && ly < EMOJI_TILE_H {
-            emoji_tile_at(row, col, count, fav_count)
+            emoji_tile_at(row, col, count, groups)
         } else {
             .None
         }
@@ -292,22 +292,21 @@ priv fn hit_test_emoji_tile_sectioned(px: f32, py: f32, scroll_y: f32, count: u6
     }
 }
 
-/// 2D cursor step across the optional `Favorites` / `All` boundary: vertical steps preserve column
+/// 2D cursor step across the optional sectioned boundary: vertical steps preserve column
 /// and clamp onto partial rows; horizontal steps flow continuously across sections.
 @budget(max_heap_allocs: 0)
-priv fn emoji_grid_move_sectioned(cur: u64, count: u64, fav_count: u64, dx: i64, dy: i64) -> u64 {
+priv fn emoji_grid_move_sectioned(cur: u64, count: u64, groups: EmojiSections, dx: i64, dy: i64) -> u64 {
     if count == 0 { return 0 }
-    let fav = std.num.min(fav_count, count)
-    if fav == 0 { return emoji_grid_move(cur, count, EMOJI_COLS, dx, dy) }
+    if groups.frequent + groups.favorites == 0 { return emoji_grid_move(cur, count, EMOJI_COLS, dx, dy) }
     let last = count - 1
     let clamped = std.num.min(cur, last)
     let after_y: u64 = if dy == 0 {
         clamped
     } else {
-        let (row, col) = emoji_tile_row_col(clamped, fav)
-        let total_rows = emoji_grid_row_count(count, fav)
+        let (row, col) = emoji_tile_row_col(clamped, groups)
+        let total_rows = emoji_grid_row_count(count, groups)
         let next_row = std.num.clamp(row.to_i64() + dy, 0, (total_rows - 1).to_i64()).to_u64()
-        let (rs, re) = emoji_row_bounds(next_row, count, fav)
+        let (rs, re) = emoji_row_bounds(next_row, count, groups)
         if re > rs { std.num.min(rs + col, re - 1) } else { clamped }
     }
     if dx == 0 { after_y } else { std.num.clamp(after_y.to_i64() + dx, 0, last.to_i64()).to_u64() }
@@ -315,29 +314,28 @@ priv fn emoji_grid_move_sectioned(cur: u64, count: u64, fav_count: u64, dx: i64,
 
 /// Keyboard stepping for the Emoji grid, respecting a partial `Favorites` section when present.
 @budget(max_heap_allocs: 0)
-priv fn step_emoji_index_sectioned(cur: u64, count: u64, fav_count: u64, top_row: u64, page: u64, key: u32, mods: KeyMods) -> u64 {
-    let fav = std.num.min(fav_count, count)
-    if fav == 0 { return step_emoji_index(cur, count, top_row, page, key, mods) }
-    let total_rows = emoji_grid_row_count(count, fav)
-    let (sel_row, _) = emoji_tile_row_col(std.num.min(cur, count - 1), fav)
+priv fn step_emoji_index_sectioned(cur: u64, count: u64, groups: EmojiSections, top_row: u64, page: u64, key: u32, mods: KeyMods) -> u64 {
+    if groups.frequent + groups.favorites == 0 { return step_emoji_index(cur, count, top_row, page, key, mods) }
+    let total_rows = emoji_grid_row_count(count, groups)
+    let (sel_row, _) = emoji_tile_row_col(std.num.min(cur, count - 1), groups)
     let off_screen = sel_row < top_row || sel_row >= top_row + page
     let clamped_top = std.num.min(top_row, total_rows - 1)
-    let (vis_first, _) = emoji_row_bounds(clamped_top, count, fav)
+    let (vis_first, _) = emoji_row_bounds(clamped_top, count, groups)
     let end_row = std.num.min(top_row + page, total_rows)
     let last_vis_row = if end_row > 0 { end_row - 1 } else { 0 }
-    let (_, vis_last_end) = emoji_row_bounds(last_vis_row, count, fav)
+    let (_, vis_last_end) = emoji_row_bounds(last_vis_row, count, groups)
     let vis_last = if vis_last_end > 0 { vis_last_end - 1 } else { 0 }
     let base = if off_screen { vis_first } else { cur }
     if key == KEY_LEFT {
-        if off_screen { vis_first } else { emoji_grid_move_sectioned(cur, count, fav, -1, 0) }
+        if off_screen { vis_first } else { emoji_grid_move_sectioned(cur, count, groups, -1, 0) }
     } else if key == KEY_RIGHT {
-        if off_screen { vis_first } else { emoji_grid_move_sectioned(cur, count, fav, 1, 0) }
+        if off_screen { vis_first } else { emoji_grid_move_sectioned(cur, count, groups, 1, 0) }
     } else if NavStep.for_key(key, mods) is .Some(step) {
         match step {
-            NavStep.Up => if off_screen { vis_last } else { emoji_grid_move_sectioned(cur, count, fav, 0, -1) }
-            NavStep.Down => if off_screen { vis_first } else { emoji_grid_move_sectioned(cur, count, fav, 0, 1) }
-            NavStep.PageUp => emoji_grid_move_sectioned(base, count, fav, 0, -(page.to_i64()))
-            NavStep.PageDown => emoji_grid_move_sectioned(base, count, fav, 0, page.to_i64())
+            NavStep.Up => if off_screen { vis_last } else { emoji_grid_move_sectioned(cur, count, groups, 0, -1) }
+            NavStep.Down => if off_screen { vis_first } else { emoji_grid_move_sectioned(cur, count, groups, 0, 1) }
+            NavStep.PageUp => emoji_grid_move_sectioned(base, count, groups, 0, -(page.to_i64()))
+            NavStep.PageDown => emoji_grid_move_sectioned(base, count, groups, 0, page.to_i64())
             NavStep.Top => 0
             NavStep.Bottom => count - 1
         }
@@ -347,7 +345,7 @@ priv fn step_emoji_index_sectioned(cur: u64, count: u64, fav_count: u64, top_row
 }
 
 /// Hover check for a drawn Emoji tile. When sectioned, tracks the viewport-clipped tile rect
-/// directly so hover matches the shifted `Favorites` / `All` layout.
+/// directly so hover matches the shifted sectioned layout.
 priv fn emoji_tile_is_hovered(mut vs: LauncherViewState, tile: ui.Rect, lv: ListViewport, idx: u64, is_sel: bool, actions_open: bool, sectioned: bool) -> bool {
     if !sectioned {
         return view_is_hovered(vs, RowHoverCheck { row: idx, selected: is_sel, actions_open })
@@ -393,14 +391,14 @@ priv fn app_toggle_emoji_favorite(mut st: LauncherState, host: HostHandle, now_n
     } else {
         let empty_q = std.text.trim(st.query).len() == 0
         let target = if now_pin || !empty_q {
-            for i: u64 in 0..n { if st.catalog.emoji_hits[i].emoji_idx == cur_idx { break i } } else { prev_sel }
+            for i: u64 in st.catalog.emoji_frequent_count..n { if st.catalog.emoji_hits[i].emoji_idx == cur_idx { break i } } else { prev_sel }
         } else {
             prev_sel
         }
         st.selected = std.num.min(target, n - 1)
-        let fav = emoji_fav_section_count(st)
-        let lv = emoji_list_viewport_sectioned(n, emoji_draft_active(st), fav)
-        let (row, _) = emoji_tile_row_col(st.selected, fav)
+        let groups = emoji_sections(st)
+        let lv = emoji_list_viewport_sectioned(n, emoji_draft_active(st), groups)
+        let (row, _) = emoji_tile_row_col(st.selected, groups)
         st.scroll_y = lv.reveal(lv.clamp(st.scroll_y), row)
     }
     app_set_toast(mut st, if now_pin { "Pinned $glyph $name" } else { "Unpinned $glyph $name" }, now_ns)

@@ -135,7 +135,7 @@ proofs (synthetic data only):
                                uninstall, uninstall-running, uninstall-cask, uninstall-zap, uninstall-empty, the Cmd-K hotkey recorder: hotkey, hotkey-hyper,
                                hotkey-error, the Set Alias editor: alias, alias-new,
                                alias-hover, alias-error, alias-deleted (demo), the
-                               emoji combo editor (with --headless-mode emoji): combo, combo-new,
+                               emoji gallery (with --headless-mode emoji): emoji-frequent, combo, combo-new,
                                or combo-offer (emoji pasted in the search, offering to save them);
                                over Clipboard, save-snippet or ask-clip for the newest clip;
                                create-event or create-event-hover (edit with --headless-query);

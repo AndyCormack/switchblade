@@ -1,0 +1,64 @@
+namespace switchblade
+
+@derive(Copy)
+pub struct EmojiTileMotion {
+    pub index: u64 = std.u64.MAX
+    pub glyph: u64 = std.u64.MAX
+    pub lift: WidgetBlend = WidgetBlend {}
+}
+
+pub struct EmojiMotion {
+    pub time: f64 = 0.0
+    pub opened: f64 = 0.0
+    pub tiles: [EmojiTileMotion; 64] = [EmojiTileMotion {}; 64]
+}
+
+priv fn emoji_motion_frame(mut vs: LauncherViewState, open: bool, now: f64) {
+    if !open {
+        if vs.emoji_motion.time > 0.0 { vs.emoji_motion = EmojiMotion {} }
+        return ()
+    }
+    if vs.emoji_motion.time == 0.0 { vs.emoji_motion.opened = now }
+    if vs.frame_snap { vs.emoji_motion.opened = 0.0 }
+    vs.emoji_motion.time = now
+}
+
+/// Animate the artwork inside fixed hit targets. Each visible cell can reverse mid-lift.
+priv fn emoji_tile_lift(mut vs: LauncherViewState, idx: u64, glyph: u64, active: bool) -> f32 {
+    let i = idx % 64
+    let slot = vs.emoji_motion.tiles[i]
+    if slot.index != idx || slot.glyph != glyph {
+        slot = EmojiTileMotion { index: idx, glyph }
+    }
+    let now = vs.emoji_motion.time
+    let p = slot.lift.drive(if active { 1.0 } else { 0.0 }, now, vs.frame_snap || now <= 0.0)
+    if p != slot.lift.target { vs.any_active = true }
+    vs.emoji_motion.tiles[i] = slot
+    p
+}
+
+priv fn emoji_row_arrival(mut vs: LauncherViewState, row: u64) -> f32 {
+    if vs.frame_snap || vs.emoji_motion.opened <= 0.0 { return 1.0 }
+    let delay = std.num.min(row, 4).to_f64() * 0.014
+    let t = clamp_unit(((vs.emoji_motion.time - vs.emoji_motion.opened - delay) / 0.13).to_f32())
+    if t < 1.0 { vs.any_active = true }
+    let left = 1.0 - t
+    1.0 - left * left * left
+}
+
+priv fn view_emoji_tile(mut vs: LauncherViewState, tile: ui.Rect, clip: ui.Rect, glass: GlassConfig, selected: bool, lift: f32, frequent: bool) {
+    let wash: f32 = if frequent { 0.073 } else { 0.042 }
+    let base = vs.th.ink_color(Ink.Title, State.Rest, wash + 0.052 * lift)
+    let rim = vs.th.ink_color(Ink.Title, State.Rest, 0.024 + 0.09 * lift)
+    if selected {
+        view_emit_selection_surface(mut vs, glass, tile, RADIUS_INNER, clip)
+        let focus = vs.th.ink_color(Ink.AccentSoft, State.Selected, 0.88)
+        view_box(mut vs, tile, clip, RADIUS_INNER, 1.65, vs.th.ink_color(Ink.Accent, State.Rest, 0.14), focus)
+    } else {
+        view_box(mut vs, tile, clip, RADIUS_INNER, RULE_W, base, rim)
+    }
+    if lift > 0.0 {
+        let shadow = tile.inset_xy(EMOJI_TILE_W * 0.35, 0.0).offset(0.0, EMOJI_TILE_H - 10.0).with_h(3.0)
+        view_fill(mut vs, shadow, clip, 1.5, vs.th.ink_color(Ink.AccentSoft, State.Selected, 0.45 * lift))
+    }
+}

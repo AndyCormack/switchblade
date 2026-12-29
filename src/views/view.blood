@@ -512,6 +512,7 @@ priv fn render_launcher(
     view_emit_glass_card(mut vs, st.panel.glass, backed, panel_corner_radius(st.platform, st.panel.glass.backdrop), full_clip)
     let (mode_a, _, mode_moving) = view_drive_mode_fade(mut vs, vs.frame_snap, t_s)
     widget_motion_frame(mut vs, options.mode, st.live.root_widgets, t_s)
+    emoji_motion_frame(mut vs, options.mode is ViewMode.Emoji && !st.overlay.combo_ed.open, t_s)
     let pop_moving = view_drive_actions_popover(mut vs, st.overlay.actions.open, options, t_s)
     let card_open = !(st.overlay.card is PanelCard.None)
     vs.card_open = card_open
@@ -559,7 +560,7 @@ priv fn render_launcher(
             if st.overlay.combo_ed.open {
                 render_emoji_combo_editor_view(mut vs, st.overlay.combo_ed, st.overlay.toast, full_clip)
             } else {
-                render_emoji_view(mut vs, st.catalog.emojis, st.catalog.emoji_hits, emoji_fav_section_count(st), st.query, st.input.query_w, options.query_sel_all, st.selected, sy, st.panel.glass, st.overlay.actions, st.overlay.toast, st.overlay.combo_draft, full_clip)
+                render_emoji_view(mut vs, st.catalog.emojis, st.catalog.emoji_hits, emoji_sections(st), st.query, st.input.query_w, options.query_sel_all, st.selected, sy, st.panel.glass, st.overlay.actions, st.overlay.toast, st.overlay.combo_draft, full_clip)
             }
             false
         }
