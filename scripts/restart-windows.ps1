@@ -22,9 +22,11 @@ $waiting = $false
 $reply = $null
 while ($Old -and !$Old.HasExited) {
     $state = Get-ReleaseStatus
+    if ($Old.HasExited) { break }
     if (!$state -or $state.visible -isnot [bool]) { throw 'Cannot confirm the running release.' }
     $copies = @(Get-Process -Name switchblade -ErrorAction SilentlyContinue)
-    if ($Old.HasExited -or $copies.Count -ne 1 -or $copies[0].Id -ne $Old.Id) { return }
+    if ($Old.HasExited) { break }
+    if ($copies.Count -ne 1 -or $copies[0].Id -ne $Old.Id) { return }
     if (!$state.visible) {
         # The first portable release predates conditional quit.
         $legacy = $state.version -eq '0.1.4-fork.3ea36a5f2'
@@ -41,7 +43,7 @@ while ($Old -and !$Old.HasExited) {
     }
     Start-Sleep -Seconds 2
 }
-if ($Old) {
+if ($Old -and !$Old.HasExited) {
     if (!$reply.data.quitting) { return }
     if (!$Old.WaitForExit(10000)) { throw 'Switchblade did not quit cleanly.' }
 }
@@ -63,6 +65,8 @@ foreach ($name in @($start.Environment.Keys)) {
     if ($name -like 'GIT_*') { $null = $start.Environment.Remove($name) }
 }
 $active = [Diagnostics.Process]::Start($start)
+$active.BeginOutputReadLine()
+$active.BeginErrorReadLine()
 for ($i = 0; $i -lt 20 -and !$active.HasExited; $i++) {
     Start-Sleep -Milliseconds 500
     if ((Get-ReleaseStatus).version -eq $Version -and !$active.HasExited) {
@@ -70,4 +74,5 @@ for ($i = 0; $i -lt 20 -and !$active.HasExited; $i++) {
         return
     }
 }
-throw "Could not verify Switchblade $Version after restart."
+if ($active.HasExited) { throw "Switchblade $Version exited during startup (exit $($active.ExitCode))." }
+throw "Could not verify Switchblade $Version after startup."
