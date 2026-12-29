@@ -1,6 +1,6 @@
 #requires -Version 7.3
 param(
-    [Parameter(Mandatory)][Diagnostics.Process]$Old,
+    [Diagnostics.Process]$Old,
     [Parameter(Mandatory)][string]$Version
 )
 
@@ -20,7 +20,7 @@ $env:SWITCHBLADE_CONTROL_SOCK = $null
 # Keep the deploy lock until the old instance exits. Never force a quit.
 $waiting = $false
 $reply = $null
-while (!$Old.HasExited) {
+while ($Old -and !$Old.HasExited) {
     $state = Get-ReleaseStatus
     if (!$state -or $state.visible -isnot [bool]) { throw 'Cannot confirm the running release.' }
     $copies = @(Get-Process -Name switchblade -ErrorAction SilentlyContinue)
@@ -41,13 +41,19 @@ while (!$Old.HasExited) {
     }
     Start-Sleep -Seconds 2
 }
-if (!$reply.data.quitting) { return }
-if (!$Old.WaitForExit(10000)) { throw 'Switchblade did not quit cleanly.' }
+if ($Old) {
+    if (!$reply.data.quitting) { return }
+    if (!$Old.WaitForExit(10000)) { throw 'Switchblade did not quit cleanly.' }
+}
+if (Get-Process -Name switchblade -ErrorAction SilentlyContinue) { return }
 
 $start = [Diagnostics.ProcessStartInfo]::new($exe, '--background')
 $start.WorkingDirectory = $folder
 $start.UseShellExecute = $false
 $start.CreateNoWindow = $true
+# Keep the background process from holding Git's output pipes open.
+$start.RedirectStandardOutput = $true
+$start.RedirectStandardError = $true
 $start.WindowStyle = 'Hidden'
 $setting = 'SWITCHBLADE_SNIPPET_PASTE'
 $value = [Environment]::GetEnvironmentVariable($setting, 'User')
@@ -60,7 +66,7 @@ $active = [Diagnostics.Process]::Start($start)
 for ($i = 0; $i -lt 20 -and !$active.HasExited; $i++) {
     Start-Sleep -Milliseconds 500
     if ((Get-ReleaseStatus).version -eq $Version -and !$active.HasExited) {
-        Write-Host "Restarted Switchblade $Version (PID $($active.Id))."
+        Write-Host "Started Switchblade $Version (PID $($active.Id))."
         return
     }
 }

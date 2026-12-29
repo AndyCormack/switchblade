@@ -165,7 +165,9 @@ try {
         Publish-PortableRelease $output $backup
         Remove-BuildFolder $output
         Write-Host "Deployed $version to $target."
-        if ($running -and (Test-Path -LiteralPath "$backup\switchblade.exe")) {
+        if ($instances.Count -eq 0) {
+            & "$source\scripts\restart-windows.ps1" -Version $version
+        } elseif ($running -and (Test-Path -LiteralPath "$backup\switchblade.exe")) {
             & "$source\scripts\restart-windows.ps1" -Old $instances[0] -Version $version
         }
         Remove-BuildFolder $backup
