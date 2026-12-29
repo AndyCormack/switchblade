@@ -51,22 +51,24 @@ if (Get-Process -Name switchblade -ErrorAction SilentlyContinue) { return }
 
 $start = [Diagnostics.ProcessStartInfo]::new($exe, '--background')
 $start.WorkingDirectory = $folder
-$start.UseShellExecute = $false
-$start.CreateNoWindow = $true
-# Keep the background process from holding Git's output pipes open.
-$start.RedirectStandardOutput = $true
-$start.RedirectStandardError = $true
+# Redirecting stdout and stderr still inherits other pipe handles from Git for Windows.
+$start.UseShellExecute = $true
 $start.WindowStyle = 'Hidden'
 $setting = 'SWITCHBLADE_SNIPPET_PASTE'
-$value = [Environment]::GetEnvironmentVariable($setting, 'User')
-if ($value) { $start.Environment[$setting] = $value }
-else { $null = $start.Environment.Remove($setting) }
-foreach ($name in @($start.Environment.Keys)) {
-    if ($name -like 'GIT_*') { $null = $start.Environment.Remove($name) }
+$savedEnv = @{ $setting = [Environment]::GetEnvironmentVariable($setting) }
+try {
+    foreach ($item in Get-ChildItem Env:GIT_*) {
+        $savedEnv[$item.Name] = $item.Value
+        [Environment]::SetEnvironmentVariable($item.Name, $null)
+    }
+    [Environment]::SetEnvironmentVariable($setting, [Environment]::GetEnvironmentVariable($setting, 'User'))
+    $active = [Diagnostics.Process]::Start($start)
+} finally {
+    foreach ($name in $savedEnv.Keys) {
+        [Environment]::SetEnvironmentVariable($name, $savedEnv[$name])
+    }
 }
-$active = [Diagnostics.Process]::Start($start)
-$active.BeginOutputReadLine()
-$active.BeginErrorReadLine()
+if (!$active) { throw "Windows did not start Switchblade $Version." }
 for ($i = 0; $i -lt 20 -and !$active.HasExited; $i++) {
     Start-Sleep -Milliseconds 500
     if ((Get-ReleaseStatus).version -eq $Version -and !$active.HasExited) {
