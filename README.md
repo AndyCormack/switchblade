@@ -33,6 +33,24 @@ Linux needs glibc 2.38 or newer (`getconf GNU_LIBC_VERSION`). Make the AppImage 
 > [!WARNING]
 > Uninstall normally moves apps to the Trash, but Homebrew removals are permanent. The optional Deep Clean runs Homebrew’s `--zap`, which can also delete data that isn’t on the list you reviewed.
 
+## Windows fork
+
+On a managed Windows PC, run `./build.ps1 -InstallHook` once in PowerShell 7.
+This installs a local Git hook for `origin/windows-snippets`. A push of the
+checked-out commit waits for the shared build queue, builds the pushed source
+and updates `~/Dropbox/Windows/Programs/Switchblade`. Fetches and commits alone
+do nothing. Reinstall the hook if `scripts/reference-transaction` changes.
+
+The portable release uses the local update channel. Restart a running copy
+to use the new build. The program folder contains binaries and licences,
+icons and the deployed commit ID. Settings and snippets stay in your profile.
+
+The push has already succeeded when deployment starts. Check `.build/deploy.log`
+and the installed `commit.txt` if deployment fails. Run `./build.ps1 -Deploy`
+to retry the pushed revision or `./build.ps1 -Release` to build HEAD locally.
+Both commands need the managed Blood compiler, Agents.Config job queue, Git
+for Windows and the Windows build tools below.
+
 ## Build
 
 ```sh
