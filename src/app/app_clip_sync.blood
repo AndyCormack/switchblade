@@ -9,7 +9,7 @@ priv fn app_unlink_evicted_clip_files(mut st: LauncherState) needs { Store } {
     let img_dir = host_data_path(st.home, "clip-images")
     let lp_dir = app_link_preview_cache_dir(st.home)
     for p in ClipboardHistory.drain_evicted_images(mut st.clipboard) {
-        if preview_unlink_ok(p, lp_dir) || preview_unlink_ok(p, img_dir) {
+        if preview_unlink_ok(p, lp_dir) || clip_should_unlink_skipped_image(st.clipboard.items, p, img_dir) {
             host_unlink_file(p)
         }
     }
@@ -82,7 +82,7 @@ priv fn clip_image_preflight_allowed(ov: OverrideStore, front_bid: str, front_na
     !has_front || !clip_should_skip_source(ov, front_bid, front_name)
 }
 
-/// True when a freshly written clipboard PNG from a skipped source app is unreferenced and safe to unlink.
+/// A mixed copy can reinsert a PNG evicted by its text entry before cleanup runs.
 priv fn clip_should_unlink_skipped_image(items: Vec<ClipEntry>, path: str, img_dir: str) -> bool {
     (clip_find_image(items, path) is .None) && preview_unlink_ok(path, img_dir)
 }
@@ -99,44 +99,52 @@ priv fn app_known_frontmost_source(st: LauncherState, host: HostHandle) -> (str,
 }
 
 priv fn app_poll_clipboard(mut st: LauncherState, host: HostHandle, mut clip_buf: [u8]) needs { AppServices, std.sys.Fs, std.sys.Clock } {
-    if st.clipboard.recording {
-        let keep = app_selected_clip_id(st)
-        if host_poll_clipboard_into(host, mut clip_buf) is .Some(text) {
-            let (sb, sn) = host_clipboard_source(host)
-            if !clip_should_skip_source(st.overrides, sb, sn) && !clip_should_skip_text(st.overrides, text) {
-                if ClipboardHistory.record(mut st.clipboard, text, now_epoch_s()) {
-                    clip_set_top_source(mut st.clipboard, sb, sn)
-                    app_clip_capture_rich(mut st, host)
-                    app_after_clip_recorded(mut st, keep)
-                }
-            }
-        } else {
-            let (pre_bid, pre_name) = app_known_frontmost_source(st, host)
-            if !clip_image_preflight_allowed(st.overrides, pre_bid, pre_name) {
-                host_clipboard_sync(host)
-                return ()
-            }
-            if host_poll_clipboard_image_raw(host, st.home) is .Some(raw) {
-                let (sb, sn) = host_clipboard_source(host)
-                let cols: Vec<str> = std.text.split(raw, "\t")
-                if !clip_should_skip_source(st.overrides, sb, sn) {
-                    if cols.len() >= 3 {
-                        let w = (std.num.parse_u64(cols[1]) ?? 0).to_u32()
-                        let h = (std.num.parse_u64(cols[2]) ?? 0).to_u32()
-                        // Charge the saved PNG now so a restart doesn't suddenly shrink history.
-                        let image_bytes = clip_stat_image_bytes(cols[0])
-                        if ClipboardHistory.record_image_sized(mut st.clipboard, cols[0], w, h, image_bytes, now_epoch_s()) {
-                            clip_set_top_source(mut st.clipboard, sb, sn)
-                            app_after_clip_recorded(mut st, keep)
-                            if st.clipboard.items.len() == 0 || !st.clipboard.items[0].ocr_done {
-                                let _ = host_ocr_image(host, cols[0])
-                            }
-                        }
-                    }
-                } else if cols.len() >= 1 && clip_should_unlink_skipped_image(st.clipboard.items, cols[0], host_data_path(st.home, "clip-images")) {
-                    host_unlink_file(cols[0])
-                }
-            }
+    if !st.clipboard.recording { return () }
+    let keep = app_selected_clip_id(st)
+    let text_recorded = false
+    let poll_image = true
+    if host_poll_clipboard_into(host, mut clip_buf) is .Some(text) {
+        let (sb, sn) = host_clipboard_source(host)
+        if clip_should_skip_source(st.overrides, sb, sn) || clip_should_skip_text(st.overrides, text) {
+            return ()
         }
+        text_recorded = ClipboardHistory.record(mut st.clipboard, text, now_epoch_s())
+        if text_recorded {
+            clip_set_top_source(mut st.clipboard, sb, sn)
+            // The rich version may embed the image. Keep the companion entry plain.
+            let _ = ClipboardHistory.set_top_rich(mut st.clipboard, "", "")
+        }
+        poll_image = st.platform.is_windows()
     }
+    // Each insert moves its entry to the front. Publish both changes together, image first.
+    let image_recorded = poll_image && app_poll_clipboard_image(mut st, host)
+    if text_recorded && !image_recorded { app_clip_capture_rich(mut st, host) }
+    if text_recorded || image_recorded { app_after_clip_recorded(mut st, keep) }
+}
+
+priv fn app_poll_clipboard_image(mut st: LauncherState, host: HostHandle) -> bool needs { AppServices, std.sys.Fs, std.sys.Clock } {
+    let (pre_bid, pre_name) = app_known_frontmost_source(st, host)
+    if !clip_image_preflight_allowed(st.overrides, pre_bid, pre_name) {
+        host_clipboard_sync(host)
+        return false
+    }
+    let raw = host_poll_clipboard_image_raw(host, st.home) ?? return false
+    let (sb, sn) = host_clipboard_source(host)
+    let cols: Vec<str> = std.text.split(raw, "\t")
+    if clip_should_skip_source(st.overrides, sb, sn) {
+        if cols.len() >= 1 && clip_should_unlink_skipped_image(st.clipboard.items, cols[0], host_data_path(st.home, "clip-images")) {
+            host_unlink_file(cols[0])
+        }
+        return false
+    }
+    if cols.len() < 3 { return false }
+    let w = (std.num.parse_u64(cols[1]) ?? 0).to_u32()
+    let h = (std.num.parse_u64(cols[2]) ?? 0).to_u32()
+    let image_bytes = clip_stat_image_bytes(cols[0])
+    if !ClipboardHistory.record_image_sized(mut st.clipboard, cols[0], w, h, image_bytes, now_epoch_s()) { return false }
+    clip_set_top_source(mut st.clipboard, sb, sn)
+    if st.clipboard.items.len() == 0 || !st.clipboard.items[0].ocr_done {
+        let _ = host_ocr_image(host, cols[0])
+    }
+    true
 }

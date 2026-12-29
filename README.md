@@ -64,6 +64,10 @@ clipboard** action. Deleting the original leaves the history copy intact.
 Ctrl+V still pastes the file. Select the history entry to paste the image.
 Switchblade skips network paths, symbolic links and cloud files that need downloading.
 
+When a Windows app copies both an image and plain text, Switchblade puts the
+image first in history and the text just below it. Choose either entry to
+paste it separately. The original clipboard stays unchanged.
+
 ## Build
 
 ```sh

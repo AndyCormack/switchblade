@@ -303,7 +303,7 @@ static void reset_all(void) {
     g_fake_private_len = 0u;
     g_seen_seq = 0u;
     g_defer_img_seq = 0u;
-    g_text_empty_seq = 0u;
+    g_pending_img_seq = 0u;
     g_last_text_hash = 0u;
     g_last_img_hash = 0u;
     g_owner_hwnd = NULL;
@@ -515,6 +515,57 @@ static void test_image_poll_busy_toctou_and_private_write(void) {
     CHECK(clip_seen_seq() == 11u);
 }
 
+static void test_mixed_clipboard(void) {
+    reset_all();
+    const uint8_t *dir = (const uint8_t *)"C:/tmp/clip-images";
+    uint8_t buf[256] = {0};
+    uint8_t pixel[] = { 0, 0, 255, 255 };
+    size_t len = 0;
+    uint8_t *dib = clip_bgra_to_dib(pixel, 1, 1, &len);
+    CHECK(dib != NULL);
+    if (!dib) return;
+    fake_put_bytes(CF_DIB, dib, len);
+    free(dib);
+    fake_put_text(L"caption");
+    CHECK(switchblade_mac_clipboard_poll(42, buf, sizeof(buf)) == 7);
+    CHECK(strcmp((char *)buf, "caption") == 0);
+    g_fake_open_fail_remaining = 100;
+    CHECK(!switchblade_mac_clipboard_poll_image(42, dir, strlen((const char *)dir), buf, sizeof(buf)));
+    g_fake_open_fail_remaining = 0;
+    CHECK(!switchblade_mac_clipboard_poll(42, buf, sizeof(buf)));
+    CHECK(switchblade_mac_clipboard_poll_image(42, dir, strlen((const char *)dir), buf, sizeof(buf)));
+    CHECK(g_fake_private_writes == 1);
+    CHECK(!switchblade_mac_clipboard_poll(42, buf, sizeof(buf)));
+    CHECK(!switchblade_mac_clipboard_poll_image(42, dir, strlen((const char *)dir), buf, sizeof(buf)));
+
+    // A new copy can reuse either half. Never consume an incoming pair image-first.
+    g_fake_seq++;
+    fake_put_text(L"another");
+    CHECK(!switchblade_mac_clipboard_poll_image(42, dir, strlen((const char *)dir), buf, sizeof(buf)));
+    CHECK(switchblade_mac_clipboard_poll(42, buf, sizeof(buf)) == 7);
+    CHECK(switchblade_mac_clipboard_poll_image(42, dir, strlen((const char *)dir), buf, sizeof(buf)));
+    CHECK(g_fake_private_writes == 2);
+    g_fake_seq++;
+    CHECK(switchblade_mac_clipboard_poll(42, buf, sizeof(buf)) == 7);
+    CHECK(switchblade_mac_clipboard_poll_image(42, dir, strlen((const char *)dir), buf, sizeof(buf)));
+    CHECK(g_fake_private_writes == 3);
+    CHECK(fake_IsClipboardFormatAvailable(CF_DIB) && fake_IsClipboardFormatAvailable(CF_UNICODETEXT));
+
+    // The app declines a mixed copy after its text matches a privacy filter.
+    g_fake_seq++;
+    CHECK(switchblade_mac_clipboard_poll(42, buf, sizeof(buf)) == 7);
+    CHECK(!switchblade_mac_clipboard_poll(42, buf, sizeof(buf)));
+    CHECK(!switchblade_mac_clipboard_poll_image(42, dir, strlen((const char *)dir), buf, sizeof(buf)));
+    CHECK(g_fake_private_writes == 3);
+
+    g_fake_seq++;
+    DWORD blocked = 0;
+    fake_put_bytes(fake_RegisterClipboardFormatW(L"CanIncludeInClipboardHistory"), &blocked, sizeof(blocked));
+    CHECK(!switchblade_mac_clipboard_poll(42, buf, sizeof(buf)));
+    CHECK(!switchblade_mac_clipboard_poll_image(42, dir, strlen((const char *)dir), buf, sizeof(buf)));
+    CHECK(g_fake_private_writes == 3);
+}
+
 static void test_copied_image_file(void) {
     reset_all();
     static const uint8_t bmp[62] = {
@@ -719,6 +770,7 @@ int main(void) {
     test_open_backoff_busy_and_toctou();
     test_secret_markers_and_owner_hwnd();
     test_image_poll_busy_toctou_and_private_write();
+    test_mixed_clipboard();
     test_copied_image_file();
     test_listener_wake_retry_and_teardown();
     test_busy_text_not_swallowed_by_image_poll();

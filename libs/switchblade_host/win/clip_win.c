@@ -45,8 +45,8 @@ static uint64_t g_seen_seq = 0u;
 // Sequence numbers whose text read failed transiently (busy / TOCTOU) so the immediate
 // fallback clipboard_poll_image call in app_poll_clipboard cannot mark a text-only copy seen.
 static uint64_t g_defer_img_seq = 0u;
-// Sequence number already verified to have no usable text while an image format was present.
-static uint64_t g_text_empty_seq = 0u;
+// One image poll may follow the text poll, even if the text was already delivered.
+static uint64_t g_pending_img_seq = 0u;
 static uint64_t g_last_text_hash = 0u;
 static uint64_t g_last_img_hash = 0u;
 static HWND g_owner_hwnd = NULL;
@@ -333,7 +333,7 @@ static void clip_mark_seen(uint64_t seq) {
     AcquireSRWLockExclusive(&g_clip_lock);
     g_seen_seq = seq;
     if (g_defer_img_seq == seq) g_defer_img_seq = 0u;
-    if (g_text_empty_seq == seq) g_text_empty_seq = 0u;
+    if (g_pending_img_seq == seq) g_pending_img_seq = 0u;
     ReleaseSRWLockExclusive(&g_clip_lock);
 }
 
@@ -869,8 +869,12 @@ uint64_t switchblade_mac_clipboard_poll(uint64_t host, uint8_t *buf, uint64_t ca
     clip_listener_ensure(host);
     if (!buf || cap < 2u) return 0u;
     uint64_t seq = GetClipboardSequenceNumber();
-    uint64_t seen = clip_seen_seq();
-    if (seq != 0u && seq == seen) return 0u;
+    AcquireSRWLockExclusive(&g_clip_lock);
+    // If the app skipped the previous image poll (e.g. filtered text), discard that offer.
+    if (g_pending_img_seq == g_seen_seq) g_pending_img_seq = 0u;
+    bool polled = seq != 0u && (seq == g_seen_seq || seq == g_pending_img_seq);
+    ReleaseSRWLockExclusive(&g_clip_lock);
+    if (polled) return 0u;
 
     ClipTextResult status = CLIP_TEXT_EMPTY;
     bool has_image = false;
@@ -886,18 +890,6 @@ uint64_t switchblade_mac_clipboard_poll(uint64_t host, uint8_t *buf, uint64_t ca
         clip_listener_reset_retry();
         return 0u;
     }
-    if (n == 0u) {
-        if (!has_image) {
-            clip_mark_seen(seq);
-            clip_listener_reset_retry();
-        } else {
-            AcquireSRWLockExclusive(&g_clip_lock);
-            if (g_defer_img_seq == seq) g_defer_img_seq = 0u;
-            g_text_empty_seq = seq;
-            ReleaseSRWLockExclusive(&g_clip_lock);
-        }
-        return 0u;
-    }
     // TOCTOU guard: the owner may have republished inside the read window.
     // Leave seq2 unseen and schedule a retry so the next poll captures the newer copy.
     uint64_t seq2 = GetClipboardSequenceNumber();
@@ -906,16 +898,17 @@ uint64_t switchblade_mac_clipboard_poll(uint64_t host, uint8_t *buf, uint64_t ca
         clip_listener_schedule_retry(seq2);
         return 0u;
     }
-    uint64_t h = clip_fnv1a_bytes(buf, (size_t)n);
-    bool fresh = false;
+    uint64_t h = n ? clip_fnv1a_bytes(buf, (size_t)n) : 0u;
     AcquireSRWLockExclusive(&g_clip_lock);
-    if (h != g_last_text_hash) {
+    // Repeat copies of either half must still promote both entries in history.
+    bool fresh = n && (has_image || h != g_last_text_hash);
+    if (fresh) {
         g_last_text_hash = h;
-        fresh = true;
+        g_last_img_hash = 0u;
     }
-    g_seen_seq = seq;
+    g_pending_img_seq = has_image ? seq : 0u;
+    if (n || !has_image) g_seen_seq = seq;
     if (g_defer_img_seq == seq) g_defer_img_seq = 0u;
-    if (g_text_empty_seq == seq) g_text_empty_seq = 0u;
     ReleaseSRWLockExclusive(&g_clip_lock);
     clip_listener_reset_retry();
     if (!fresh) return 0u;
@@ -1169,15 +1162,15 @@ static uint8_t *clip_bmp_from_dib(const uint8_t *dib, size_t len, size_t *out_le
     uint32_t colors = bih.biClrUsed;
     if (colors == 0u && bih.biBitCount <= 8u) colors = 1u << bih.biBitCount;
     extra += (uint64_t)colors * 4u;
-    uint64_t off = (uint64_t)sizeof(BITMAPFILEHEADER) + (uint64_t)bih.biSize + extra;
-    if (off > (uint64_t)len) return NULL;
+    uint64_t pixel_offset = (uint64_t)bih.biSize + extra;
+    if (pixel_offset >= len) return NULL;
     uint8_t *bmp = (uint8_t *)malloc(sizeof(BITMAPFILEHEADER) + len);
     if (!bmp) return NULL;
     BITMAPFILEHEADER fh;
     memset(&fh, 0, sizeof(fh));
     fh.bfType = 0x4D42u;
     fh.bfSize = (DWORD)(sizeof(BITMAPFILEHEADER) + len);
-    fh.bfOffBits = (DWORD)off;
+    fh.bfOffBits = (DWORD)(sizeof(fh) + pixel_offset);
     memcpy(bmp, &fh, sizeof(fh));
     memcpy(bmp + sizeof(fh), dib, len);
     *out_len = sizeof(BITMAPFILEHEADER) + len;
@@ -1247,18 +1240,21 @@ typedef enum {
 static ClipImgResult clip_read_dropped_image(wchar_t *path, uint8_t **png, size_t *len, uint32_t *w, uint32_t *h);
 
 static ClipImgResult clip_read_clipboard_png(uint8_t **out_png, size_t *out_len, uint32_t *out_w, uint32_t *out_h,
-                                             bool *has_text) {
+                                             uint64_t pending_seq) {
     *out_png = NULL;
     *out_len = 0u;
     *out_w = 0u;
     *out_h = 0u;
-    if (has_text) *has_text = false;
     if (!clip_open_clipboard(NULL)) return CLIP_IMG_BUSY;
     if (clip_clipboard_blocked_locked()) {
         CloseClipboard();
         return CLIP_IMG_BLOCKED;
     }
-    if (has_text) *has_text = IsClipboardFormatAvailable(CF_UNICODETEXT) != FALSE;
+    // A new mixed copy must pass the app's text privacy filters before we read its image.
+    if (IsClipboardFormatAvailable(CF_UNICODETEXT) && (!pending_seq || pending_seq != GetClipboardSequenceNumber())) {
+        CloseClipboard();
+        return CLIP_IMG_BUSY;
+    }
     uint8_t *raw = NULL;
     size_t raw_len = 0u;
     bool raw_is_png = false;
@@ -1508,32 +1504,25 @@ uint64_t switchblade_mac_clipboard_poll_image(uint64_t host, const uint8_t *dir,
     AcquireSRWLockShared(&g_clip_lock);
     uint64_t seen = g_seen_seq;
     uint64_t defer_seq = g_defer_img_seq;
-    uint64_t text_empty_seq = g_text_empty_seq;
+    uint64_t pending_seq = g_pending_img_seq;
     ReleaseSRWLockShared(&g_clip_lock);
-    if (seq != 0u && (seq == seen || seq == defer_seq)) return 0u;
+    if (seq != 0u && ((seq == seen && seq != pending_seq) || seq == defer_seq)) return 0u;
 
     uint8_t *png = NULL;
     size_t png_len = 0u;
     uint32_t pw = 0u;
     uint32_t ph = 0u;
-    bool has_text = false;
-    ClipImgResult r = clip_read_clipboard_png(&png, &png_len, &pw, &ph, &has_text);
+    ClipImgResult r = clip_read_clipboard_png(&png, &png_len, &pw, &ph, pending_seq);
     // Leave seq unseen when another process holds the clipboard and schedule a short retry.
     if (r == CLIP_IMG_BUSY) {
+        // Retry just the image. The listener wakes only for unfinished sequences.
+        AcquireSRWLockExclusive(&g_clip_lock);
+        if (seq == g_pending_img_seq && seq == g_seen_seq) g_seen_seq = 0u;
+        ReleaseSRWLockExclusive(&g_clip_lock);
         clip_listener_schedule_retry(seq);
         return 0u;
     }
-    if (r == CLIP_IMG_BLOCKED) {
-        clip_mark_seen(seq);
-        clip_listener_reset_retry();
-        return 0u;
-    }
     if (r != CLIP_IMG_OK || !png) {
-        // Do not consume a text-only sequence that arrived after clipboard_poll ran.
-        if (has_text && (seq == 0u || seq != text_empty_seq)) {
-            clip_listener_schedule_retry(seq);
-            return 0u;
-        }
         clip_mark_seen(seq);
         clip_listener_reset_retry();
         return 0u;
@@ -1550,11 +1539,12 @@ uint64_t switchblade_mac_clipboard_poll_image(uint64_t host, const uint8_t *dir,
     AcquireSRWLockExclusive(&g_clip_lock);
     if (hash != g_last_img_hash) {
         g_last_img_hash = hash;
+        g_last_text_hash = 0u;
         fresh = true;
     }
     g_seen_seq = seq;
     if (g_defer_img_seq == seq) g_defer_img_seq = 0u;
-    if (g_text_empty_seq == seq) g_text_empty_seq = 0u;
+    if (g_pending_img_seq == seq) g_pending_img_seq = 0u;
     ReleaseSRWLockExclusive(&g_clip_lock);
     clip_listener_reset_retry();
     if (!fresh) {

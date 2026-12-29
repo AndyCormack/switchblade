@@ -667,6 +667,50 @@ test "top-level app_handle_key drives simulated Clipboard, Windows, and Clock on
     }
 }
 
+test "Windows mixed copies keep image first and paste either entry independently" {
+    provide { std.sys.Host, ClipboardSimStore, AppTest } { provide { Clipboard.Sim } {
+        let st = test_launcher(ViewMode.Root, false)
+        st.platform = Platform.Windows
+        st.home = "/fixture"
+        st.clipboard = ClipboardHistory.new()
+        st.clipboard.recording = true
+        let host = HostHandle { raw: 0 }
+        let raw = std.bytes.Bytes.zeroed(64)
+        let buf: [u8] = raw.slice_mut(0, 64)
+        ClipboardSimControl.set_source("browser.exe", "Browser")
+        assert host_write_clipboard_rich(host, "caption", "", "<img src='fixture'>")
+        for text in ["caption", "caption", "another"] {
+            ClipboardSimControl.push_poll_text(text)
+            ClipboardSimControl.push_poll_image("/fixture/picture.png\t2\t1\t84")
+            app_poll_clipboard(mut st, host, mut buf)
+            assert st.clipboard.items.len() == if text == "caption" { 2 } else { 3 }
+            assert st.clipboard.items[0].kind is ClipKind.Image
+            assert st.clipboard.items[1].text == text
+            assert !clip_has_rich(st.clipboard.items[1])
+            assert st.clipboard.items[0].src_name == "Browser" && st.clipboard.items[1].src_name == "Browser"
+        }
+        let saved = ClipboardHistory.decode_tsv(ClipboardHistory.encode_tsv(st.clipboard))
+        assert saved.items[0].kind is ClipKind.Image && saved.items[1].text == "another"
+        assert ClipboardSimControl.writes().len() == 1
+        assert app_paste_clip(mut st, host, 0, ClipPasteStyle.Rich, "image", 100)
+        assert app_paste_clip(mut st, host, 1, ClipPasteStyle.Rich, "text", 200)
+        let writes = ClipboardSimControl.writes()
+        assert writes.len() == 3
+        assert writes[1].tag == "paste_image" && writes[1].value == "/fixture/picture.png"
+        assert writes[2].tag == "paste" && writes[2].value == "another"
+
+        ClipboardSimControl.push_poll_text("caption")
+        app_poll_clipboard(mut st, host, mut buf)
+        assert st.clipboard.items[0].text == "caption" && clip_has_rich(st.clipboard.items[0])
+        ClipboardSimControl.set_source("com.bitwarden.desktop", "Bitwarden")
+        ClipboardSimControl.push_poll_text("private")
+        ClipboardSimControl.push_poll_image("/fixture/private.png\t2\t1\t84")
+        app_poll_clipboard(mut st, host, mut buf)
+        assert st.clipboard.items.len() == 3 && st.clipboard.items[0].text == "caption"
+        assert ClipboardSimControl.pop_poll_image() is .Some
+    } }
+}
+
 test "source filters use only the latest app after a repeated copy" {
     provide { std.sys.Host, ClipboardSimStore, AppTest } { provide { Clipboard.Sim } {
         let st = test_launcher(ViewMode.Clipboard, false)
