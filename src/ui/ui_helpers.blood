@@ -599,7 +599,7 @@ priv const MEDIA_CMD_PREV: u64 = 5
 
 @derive(Eq, Copy)
 pub enum HostEventKind {
-    Tick, Resize, Move, Down, Up, Scroll, Key, Text, Menu, Quit, Hotkey, Blur, Focus, Mods, Preedit, Commit, Unknown,
+    Tick, Resize, Move, Down, Up, Scroll, Key, Text, Menu, Quit, Hotkey, Blur, Focus, Mods, Preedit, Commit, KeyUp, Unknown,
 }
 
 @budget(max_heap_allocs: 0)
@@ -611,6 +611,7 @@ priv fn host_event_kind(ev: ui.HostEvent) -> HostEventKind {
         10 => HostEventKind.Quit, 11 => HostEventKind.Hotkey, 12 => HostEventKind.Blur,
         13 => HostEventKind.Focus, 14 => HostEventKind.Mods,
         ui.EV_PREEDIT => HostEventKind.Preedit, ui.EV_COMMIT => HostEventKind.Commit,
+        18 => HostEventKind.KeyUp,
         _ => HostEventKind.Unknown,
     }
 }

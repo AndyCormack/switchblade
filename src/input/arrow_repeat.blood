@@ -1,0 +1,52 @@
+namespace switchblade
+
+priv const ARROW_HOLD_NS: u64 = 110_000_000
+priv const ARROW_STEP_NS: u64 = 35_000_000
+
+/// Fill only the initial Windows delay. The first native repeat takes over.
+@derive(Copy)
+pub struct ArrowRepeat {
+    pub key: u32 = 0
+    pub mode: ViewMode = ViewMode.Root
+    pub actions: bool = false
+    pub next_ns: u64 = 0
+    pub expires_ns: u64 = 0
+}
+
+priv fn arrow_selection(st: LauncherState) -> u64 {
+    if st.overlay.actions.open { st.overlay.actions.selected } else { st.selected }
+}
+
+priv fn app_dispatch_nav_key(mut st: LauncherState, mut vs: LauncherViewState, host: HostHandle, key: u32, mods: u32, now_ns: u64) needs { AppServices, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let mode = st.mode
+    let actions = st.overlay.actions.open
+    let before = arrow_selection(st)
+    app_handle_key(mut st, mut vs, host, key, mods, now_ns)
+    if !st.platform.is_windows() || mods != 0 || !st.visible || st.mode != mode || actions != st.overlay.actions.open { return () }
+    if key != KEY_UP && key != KEY_DOWN && key != KEY_LEFT && key != KEY_RIGHT { return () }
+    // A caret move or editor shortcut doesn't change the selected row.
+    if arrow_selection(st) == before { return () }
+    st.panel.arrow = ArrowRepeat { key, mode, actions, next_ns: now_ns + ARROW_HOLD_NS, expires_ns: now_ns + 1_050_000_000 }
+}
+
+/// Discard an OS repeat only when it overlaps the last local step.
+priv fn arrow_repeat_cancel(mut held: ArrowRepeat, ev: ui.HostEvent, kind: HostEventKind, now_ns: u64) -> bool {
+    if kind is HostEventKind.Tick | HostEventKind.Resize | HostEventKind.Move { return false }
+    if kind is HostEventKind.KeyUp && ev.a != held.key.to_i32() { return false }
+    let overlap = kind is HostEventKind.Key && ev.a == held.key.to_i32() && ev.mods == MOD_REPEAT && held.next_ns > now_ns + ARROW_STEP_NS / 2
+    held = ArrowRepeat {}
+    overlap
+}
+
+priv fn app_arrow_tick(mut st: LauncherState, mut vs: LauncherViewState, host: HostHandle, now_ns: u64) needs { AppServices, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let held = st.panel.arrow
+    if held.next_ns == 0 || now_ns < held.next_ns { return () }
+    st.panel.arrow = ArrowRepeat {}
+    if !st.visible || now_ns >= held.expires_ns || held.mode != st.mode || held.actions != st.overlay.actions.open { return () }
+    if !(st.overlay.card is PanelCard.None) || st.overlay.actions.recording() || st.rt.stale_actions_in_batch { return () }
+    let before = arrow_selection(st)
+    app_handle_key(mut st, mut vs, host, held.key, MOD_REPEAT, now_ns)
+    if before != arrow_selection(st) && st.visible && st.mode == held.mode && held.actions == st.overlay.actions.open {
+        st.panel.arrow = ArrowRepeat { next_ns: now_ns + ARROW_STEP_NS, ..held }
+    }
+}

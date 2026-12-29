@@ -27,6 +27,7 @@ pub struct HostRuntimeState {
 
 /// Panel chrome, summon/blur focus lifecycle, delayed ⌘1..⌘9 hold, global hotkey, and TCC permissions.
 pub struct PanelSessionState {
+    pub arrow: ArrowRepeat = ArrowRepeat {}
     pub reduced_motion: bool = false
     pub glass: GlassConfig = GlassConfig {}
     pub system_dark: bool = true

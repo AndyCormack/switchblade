@@ -263,6 +263,7 @@ priv fn app_dispatch_event(mut st: LauncherState, mut vs: LauncherViewState, hos
     let was_actions = st.overlay.actions.open
     let was_card_none = st.overlay.card is PanelCard.None
     let kind = host_event_kind(ev)
+    if st.panel.arrow.next_ns != 0 && arrow_repeat_cancel(mut st.panel.arrow, ev, kind, latest_t) { return () }
     if st.rt.stale_actions_in_batch && (kind is HostEventKind.Key | HostEventKind.Text |
         HostEventKind.Down | HostEventKind.Scroll | HostEventKind.Move) { return () }
     if kind is HostEventKind.Down | HostEventKind.Blur | HostEventKind.Key | HostEventKind.Text {
@@ -435,7 +436,7 @@ priv fn app_dispatch_event(mut st: LauncherState, mut vs: LauncherViewState, hos
                 if ev.a == ' ' && (ev.mods & (MOD_CMD | MOD_CTRL | MOD_ALT)) == 0 {
                     app_handle_text(mut st, mut vs, host, ev.a, latest_t)
                 } else if st.platform.is_windows() || !hotkey_is_alt_dead_key_event(ev.a, ev.mods) {
-                    app_handle_key(mut st, mut vs, host, ev.a.to_u32(), ev.mods, latest_t)
+                    app_dispatch_nav_key(mut st, mut vs, host, ev.a.to_u32(), ev.mods, latest_t)
                 }
             } else {
                 app_handle_card_key(mut st, mut vs, host, ev.a.to_u32(), ev.b.to_u32(), ev.mods, latest_t)
@@ -495,7 +496,7 @@ priv fn app_dispatch_event(mut st: LauncherState, mut vs: LauncherViewState, hos
                 app_handle_paste_deck_up(mut st, host, latest_t)
             }
         }
-        HostEventKind.Unknown => ()
+        HostEventKind.KeyUp | HostEventKind.Unknown => ()
     }
     if !st.visible || st.overlay.actions.open != was_actions || (st.overlay.card is PanelCard.None) != was_card_none {
         st.scenery.drag = .None
@@ -584,6 +585,7 @@ priv fn app_pump_frame(host: HostHandle, mut st: LauncherState, mut vs: Launcher
         app_recheck_focus(mut st, host, suppressed: host_should_suppress_blur(host), has_key_focus: host_panel_has_key_focus(host))
     }
     // Drain the whole batch first: a commit or hide at the deadline wins over the wake.
+    if st.panel.arrow.next_ns != 0 && !st.should_quit { app_arrow_tick(mut st, mut vs, host, latest_t) }
     if st.live.translator.due_ns > 0 { app_tr_tick(mut st, host, latest_t) }
     if st.screenshots.in_flight || st.screenshots.due_ns > 0 { app_screenshots_tick(mut st, host, now_epoch_s(), latest_t) }
     app_maybe_fetch_selected_link(mut st, host, latest_t, now_epoch_s())

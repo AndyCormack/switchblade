@@ -1,0 +1,68 @@
+namespace switchblade
+
+test "Windows arrow hold starts early, stops on release and hands off once to native repeats" {
+    provide { std.sys.Host, AppTest } {
+        let host = HostHandle { raw: 0 }
+        let vs = LauncherViewState.new()
+        let st = test_launcher(ViewMode.Emoji, true)
+        st.visible = true
+        st.platform = Platform.Windows
+        st.catalog.emojis = builtin_emojis()
+        app_rebuild_emoji_rows(mut st, host, 1764590400)
+        let press = ui.HostEvent { kind: 7, mods: 0, a: KEY_RIGHT.to_i32(), b: 0, t_ns: 0 }
+        let release = ui.HostEvent { kind: 18, ..press }
+        app_dispatch_event(mut st, mut vs, host, press, 0)
+        assert st.selected == 1 && st.panel.arrow.next_ns == 110_000_000
+        app_arrow_tick(mut st, mut vs, host, 80_000_000)
+        app_dispatch_event(mut st, mut vs, host, release, 90_000_000)
+        app_arrow_tick(mut st, mut vs, host, 120_000_000)
+        assert st.selected == 1 && st.panel.arrow.next_ns == 0
+        app_dispatch_event(mut st, mut vs, host, press, 200_000_000)
+        app_arrow_tick(mut st, mut vs, host, 309_000_000)
+        assert st.selected == 2
+        app_arrow_tick(mut st, mut vs, host, 310_000_000)
+        assert st.selected == 3
+        app_arrow_tick(mut st, mut vs, host, 345_000_000)
+        assert st.selected == 4
+        let repeat = ui.HostEvent { mods: MOD_REPEAT, ..press }
+        app_dispatch_event(mut st, mut vs, host, repeat, 350_000_000)
+        assert st.selected == 4 && st.panel.arrow.next_ns == 0
+        app_dispatch_event(mut st, mut vs, host, repeat, 385_000_000)
+        assert st.selected == 5 && st.panel.arrow.next_ns == 0
+        app_dispatch_event(mut st, mut vs, host, ui.HostEvent { a: KEY_DOWN.to_i32(), ..press }, 450_000_000)
+        app_dispatch_event(mut st, mut vs, host, release, 470_000_000)
+        app_arrow_tick(mut st, mut vs, host, 560_000_000)
+        assert st.selected == 5 + 2 * EMOJI_COLS
+        app_dispatch_event(mut st, mut vs, host, ui.HostEvent { kind: 12, ..press }, 570_000_000)
+        assert st.panel.arrow.next_ns == 0
+    }
+}
+
+test "Arrow acceleration leaves text, modified arrows and other platforms alone" {
+    provide { std.sys.Host, AppTest } {
+        let host = HostHandle { raw: 0 }
+        let vs = LauncherViewState.new()
+        let st = test_launcher(ViewMode.Root, true)
+        st.visible = true
+        st.platform = Platform.Windows
+        app_set_query_plain(mut st, "hello")
+        app_dispatch_nav_key(mut st, mut vs, host, KEY_LEFT, 0, 1)
+        app_arrow_tick(mut st, mut vs, host, 150_000_000)
+        assert st.input.query_cursor == 4 && st.panel.arrow.next_ns == 0
+        app_set_query_plain(mut st, "")
+        st.mode = ViewMode.Emoji
+        st.catalog.emojis = builtin_emojis()
+        app_rebuild_emoji_rows(mut st, host, 1764590400)
+        app_dispatch_nav_key(mut st, mut vs, host, KEY_DOWN, MOD_SHIFT, 1)
+        assert st.panel.arrow.next_ns == 0
+        st.platform = Platform.MacOS
+        app_dispatch_nav_key(mut st, mut vs, host, KEY_DOWN, 0, 2)
+        assert st.panel.arrow.next_ns == 0
+        st.platform = Platform.Windows
+        app_dispatch_nav_key(mut st, mut vs, host, KEY_DOWN, 0, 3)
+        assert st.panel.arrow.next_ns > 0
+        let row = st.selected
+        app_arrow_tick(mut st, mut vs, host, 2_000_000_000)
+        assert st.selected == row && st.panel.arrow.next_ns == 0
+    }
+}
