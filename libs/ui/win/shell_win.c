@@ -65,6 +65,12 @@ void ui_win_icon_atlas_evict_default(UiWinIconAtlas *a, const uint8_t *key, uint
     (void)a; (void)key; (void)key_len;
 }
 void ui_win_on_appearance_change_default(uint64_t host) { (void)host; }
+extern bool switchblade_win_bind_chord(uint64_t host, UINT id, UINT fs, UINT vk);
+bool ui_win_bind_chord_default(uint64_t host, UINT id, UINT fs, UINT vk) {
+    (void)host; (void)id; (void)fs; (void)vk;
+    return false;
+}
+#pragma comment(linker, "/alternatename:switchblade_win_bind_chord=ui_win_bind_chord_default")
 
 #pragma comment(linker, "/alternatename:blood_win_icon_provider_present=ui_win_icon_provider_present_default")
 #pragma comment(linker, "/alternatename:blood_win_icon_atlas_create=ui_win_icon_atlas_create_default")
@@ -523,6 +529,7 @@ static float monitor_dpi_scale(HMONITOR mon, HWND fallback_hwnd) {
 // -----------------------------------------------------------------------------
 typedef struct WinHotkeySlot {
     bool     used;
+    bool     hooked;
     uint32_t id;
     UINT     fs;
     UINT     vk;
@@ -1160,6 +1167,17 @@ static int32_t hotkey_keycode(UINT vk, LPARAM lp) {
         }
     }
     return 0xFFFF;
+}
+
+bool switchblade_win_record_chord(uint64_t host, UINT vk, UINT fs) {
+    BORROW_SHELL(s, host);
+    if (!s || s->headless || !s->hwnd || s->hwnd != GetForegroundWindow()) return false;
+    uint32_t mods = UI_MOD_CTRL;
+    if (fs & MOD_SHIFT) mods |= UI_MOD_SHIFT;
+    if (fs & MOD_CONTROL) mods |= UI_MOD_CMD;
+    if (fs & MOD_ALT) mods |= UI_MOD_OPT;
+    int32_t code = hotkey_keycode(vk, 0);
+    return code != 0xFFFF && blood_ui_post_event(host, EV_KEY, mods, win_vk_base_scalar(vk), code) != 0;
 }
 
 int32_t ui_win_vk_to_key(uint32_t vk) {
@@ -3478,7 +3496,8 @@ static void destroy_shell(WinShell *s, bool save_png) {
     if (s->hwnd) {
         for (size_t i = 0u; i < s->hotkeys_cap; i++) {
             if (s->hotkeys[i].used) {
-                (void)UnregisterHotKey(s->hwnd, (int)s->hotkeys[i].id);
+                if (s->hotkeys[i].hooked) (void)switchblade_win_bind_chord(s->self_handle, s->hotkeys[i].id, 0, 0);
+                else (void)UnregisterHotKey(s->hwnd, (int)s->hotkeys[i].id);
                 s->hotkeys[i].used = false;
             }
         }
@@ -4160,7 +4179,8 @@ uint64_t blood_ui_adopt(uint64_t host) {
     if (ui_shell_core_live_active(&s->core)) return 0uLL;
     for (size_t i = 0u; i < s->hotkeys_cap; i++) {
         if (s->hotkeys[i].used) {
-            if (!s->headless && s->hwnd) (void)UnregisterHotKey(s->hwnd, (int)s->hotkeys[i].id);
+            if (s->hotkeys[i].hooked) (void)switchblade_win_bind_chord(host, s->hotkeys[i].id, 0, 0);
+            else if (!s->headless && s->hwnd) (void)UnregisterHotKey(s->hwnd, (int)s->hotkeys[i].id);
             s->hotkeys[i].used = false;
             s->hotkeys[i].id = 0u;
         }
@@ -6079,7 +6099,9 @@ float blood_ui_ui_scale(uint64_t host) {
 static uint64_t unregister_hotkey_locked_slot(WinShell *s, uint32_t id) {
     for (size_t i = 0u; i < s->hotkeys_cap; i++) {
         if (s->hotkeys[i].used && s->hotkeys[i].id == id) {
-            if (!s->headless && s->hwnd) (void)UnregisterHotKey(s->hwnd, (int)id);
+            if (s->hotkeys[i].hooked) (void)switchblade_win_bind_chord(s->self_handle, id, 0, 0);
+            else if (!s->headless && s->hwnd) (void)UnregisterHotKey(s->hwnd, (int)id);
+            s->hotkeys[i].hooked = false;
             s->hotkeys[i].used = false;
             s->hotkeys[i].id = 0u;
             return 1uLL;
@@ -6105,6 +6127,12 @@ static ptrdiff_t reserve_hotkey_slot(WinShell *s) {
 uint64_t blood_ui_register_hotkey(uint64_t host, uint64_t id, uint64_t key_code, uint64_t mods) {
     BORROW_SHELL(s, host);
     if (!s || id == 0uLL || id > 0xBFFFuLL || key_code >= 128uLL || vk_for_keycode[key_code] == 0u) return 0uLL;
+    UINT fs = MOD_NOREPEAT;
+    if ((mods & UI_MOD_CMD) != 0uLL)   fs |= MOD_CONTROL;
+    if ((mods & UI_MOD_SHIFT) != 0uLL) fs |= MOD_SHIFT;
+    if ((mods & UI_MOD_OPT) != 0uLL)   fs |= MOD_ALT;
+    if ((mods & UI_MOD_CTRL) != 0uLL)  fs |= MOD_WIN;
+    UINT vk = (UINT)vk_for_keycode[key_code];
     bool had_prev = false;
     UINT prev_fs = 0u;
     UINT prev_vk = 0u;
@@ -6113,21 +6141,24 @@ uint64_t blood_ui_register_hotkey(uint64_t host, uint64_t id, uint64_t key_code,
             had_prev = true;
             prev_fs = s->hotkeys[i].fs;
             prev_vk = s->hotkeys[i].vk;
-            break;
+        } else if (s->hotkeys[i].used && s->hotkeys[i].vk == vk && s->hotkeys[i].fs == fs) {
+            return 0uLL;
         }
     }
     (void)unregister_hotkey_locked_slot(s, (uint32_t)id);
     ptrdiff_t free_i = reserve_hotkey_slot(s);
     if (free_i < 0) return 0uLL;
-    UINT fs = MOD_NOREPEAT;
-    if ((mods & UI_MOD_CMD) != 0uLL)   fs |= MOD_CONTROL;
-    if ((mods & UI_MOD_SHIFT) != 0uLL) fs |= MOD_SHIFT;
-    if ((mods & UI_MOD_OPT) != 0uLL)   fs |= MOD_ALT;
-    if ((mods & UI_MOD_CTRL) != 0uLL)  fs |= MOD_WIN;
-    UINT vk = (UINT)vk_for_keycode[key_code];
     if (!s->headless && s->hwnd) {
         if (!RegisterHotKey(s->hwnd, (int)id, fs, vk)) {
-            if (had_prev && prev_vk != 0u && RegisterHotKey(s->hwnd, (int)id, prev_fs, prev_vk)) {
+            if (GetLastError() == ERROR_HOTKEY_ALREADY_REGISTERED && (fs & MOD_WIN) &&
+                switchblade_win_bind_chord(host, (UINT)id, fs, vk)) {
+                s->hotkeys[free_i] = (WinHotkeySlot){ .used = true, .hooked = true, .id = (uint32_t)id, .fs = fs, .vk = vk };
+                return 1uLL;
+            }
+            bool restore = had_prev && prev_vk != 0u && RegisterHotKey(s->hwnd, (int)id, prev_fs, prev_vk);
+            bool hook = !restore && had_prev && (prev_fs & MOD_WIN) && switchblade_win_bind_chord(host, (UINT)id, prev_fs, prev_vk);
+            if (restore || hook) {
+                s->hotkeys[free_i].hooked = hook;
                 s->hotkeys[free_i].used = true;
                 s->hotkeys[free_i].id = (uint32_t)id;
                 s->hotkeys[free_i].fs = prev_fs;

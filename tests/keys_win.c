@@ -30,7 +30,10 @@ static size_t count_sent(WORD vk, bool up) {
     return n;
 }
 
-static SHORT fake_state(int vk) { (void)vk; return 0; }
+static bool win_down;
+static DWORD foreground_pid;
+static SHORT fake_state(int vk) { return win_down && vk == VK_LWIN ? (SHORT)0x8000 : 0; }
+#define GetWindowThreadProcessId(h,p) (*(p) = foreground_pid)
 static UINT fake_send(UINT count, INPUT *in, int size) {
     assert(count == 1 && size == sizeof(INPUT));
     assert(sent_n < sizeof(sent) / sizeof(sent[0]));
@@ -53,9 +56,17 @@ static LRESULT fake_next(HHOOK h, int code, WPARAM wp, LPARAM lp) {
 #include "../libs/switchblade_host/win/keys_win.c"
 
 static int64_t last;
+static uint64_t last_kind;
+static int captured;
+bool switchblade_win_record_chord(uint64_t host, UINT vk, UINT fs) {
+    assert(host == 1 && vk == 'V' && fs == MOD_WIN);
+    captured++;
+    return true;
+}
 uint64_t blood_ui_post_event(uint64_t h, uint64_t k, uint64_t m, int64_t a, int64_t b) {
     (void)h; (void)k; (void)m; (void)b;
     last = a;
+    last_kind = k;
     return 1;
 }
 
@@ -216,9 +227,35 @@ int main(void) {
     assert(held == 0 && h_mods_down == 0u);
     assert(!h_hyper_held && !h_hyper_chorded && !h_cmd_tab_active && !h_tab_down);
 
-    // 9. Shutdown clears enabled flags cleanly when no hook thread is running.
+    win_down = true;
+    g_recording = true;
+    assert(!press('V', WM_KEYDOWN, 0) && !captured);
+    foreground_pid = GetCurrentProcessId();
+    assert(press('V', WM_KEYDOWN, 0) && captured == 1);
+    assert(press('V', WM_KEYDOWN, 0) && captured == 1);
+    assert(press('V', WM_KEYUP, 0));
+    assert(!press('L', WM_KEYDOWN, 0));
+    assert(!press('U', WM_KEYDOWN, 0));
+    g_recording = false;
+    foreground_pid = 0;
+    assert(!press('V', WM_KEYDOWN, 0));
+    g_win_chords[0] = (typeof(g_win_chords[0])){ 100, MOD_WIN, 'V' };
+    g_chord_count = 1;
+    assert(!press('X', WM_KEYDOWN, 0));
+    assert(!press('V', WM_KEYDOWN, LLKHF_INJECTED));
+    assert(press('V', WM_KEYDOWN, 0) && last_kind == 11 && last == 100);
+    last = 0;
+    assert(press('V', WM_KEYDOWN, 0) && !last);
+    win_down = false;
+    assert(press('V', WM_KEYUP, 0));
+    assert(!press('V', WM_KEYDOWN, 0));
+    g_hk_cmd_tab_on = g_hk_hyper_on = false;
+    assert(switchblade_win_bind_chord(1, 100, 0, 0));
+    assert(!g_chord_count);
+
+    // Shutdown clears enabled flags cleanly when no hook thread is running.
     switchblade_win_keys_shutdown();
     assert(!g_hk_hyper_on && !g_hk_cmd_tab_on);
 
-    puts("PASS: Hyperkey deferred tap, chords, extended keys, mask key, Alt+Tab, desktop-switch reset, and shutdown");
+    puts("PASS: Hyperkey, Alt+Tab, Win+V capture and background dispatch, desktop-switch reset and shutdown");
 }

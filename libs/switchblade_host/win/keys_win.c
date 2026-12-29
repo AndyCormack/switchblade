@@ -1,6 +1,7 @@
 // Windows shortcut hooks: Hyperkey and the opt-in Alt+Tab window switcher.
 //
-// One WH_KEYBOARD_LL hook serves both features and exists only while at least one is on:
+// The same hook handles Windows shortcuts during recording and for saved
+// Win chords the shell already owns. Ordinary bindings use RegisterHotKey.
 // - Hyperkey turns Caps Lock (or Right Ctrl / Right Alt) into Ctrl+Alt+Win (optionally +Shift).
 //   Its own key is swallowed; pressing it injects the missing modifiers so the chord
 //   reaches the focused app, and releasing the Hyper key lifts them again. A quick tap can send
@@ -32,6 +33,7 @@ extern uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods,
 
 #define SB_HK_MSG_RESET_HYPER (WM_APP + 21)
 #define SB_HK_MSG_RESET_CMD_TAB (WM_APP + 22)
+#define SB_HK_MSG_RESET_CHORDS (WM_APP + 23)
 
 #define SB_HK_MOD_CTRL 1u
 #define SB_HK_MOD_ALT 2u
@@ -55,6 +57,11 @@ void switchblade_win_keys_shutdown(void);
 static uint64_t g_hk_host;
 static bool g_hk_hyper_on;
 static bool g_hk_cmd_tab_on;
+static bool g_recording;
+static struct { UINT id, fs, vk; } g_win_chords[65];
+static unsigned g_chord_count;
+static bool h_consumed[256];
+extern bool switchblade_win_record_chord(uint64_t host, UINT vk, UINT fs);
 static uint32_t g_hk_hyper_shift;
 static uint32_t g_hk_hyper_quick;
 static uint32_t g_hk_hyper_key;
@@ -182,6 +189,41 @@ static void hk_post(uint64_t host, int64_t menu) {
     if (host != 0u) (void)blood_ui_post_event(host, SWITCHBLADE_EV_MENU, 0u, menu, 0);
 }
 
+static bool hk_win_key(UINT vk) {
+    return (vk >= 'A' && vk <= 'Z' && vk != 'L' && vk != 'U') ||
+           (vk >= '0' && vk <= '9') || vk == VK_OEM_PERIOD;
+}
+
+static bool hk_win_chord(uint64_t host, UINT vk, bool down) {
+    if (!hk_win_key(vk)) return false;
+    if (h_consumed[vk]) {
+        if (!down) h_consumed[vk] = false;
+        return true;
+    }
+    if (!down || h_hyper_held || !(hk_phys_down(VK_LWIN) || hk_phys_down(VK_RWIN))) return false;
+    UINT fs = MOD_WIN;
+    if (hk_phys_down(VK_SHIFT)) fs |= MOD_SHIFT;
+    if (hk_phys_down(VK_MENU)) fs |= MOD_ALT;
+    if (hk_phys_down(VK_CONTROL)) fs |= MOD_CONTROL;
+    UINT id = 0;
+    AcquireSRWLockShared(&g_hk_lock);
+    bool recording = g_recording;
+    for (unsigned i = 0; i < g_chord_count; ++i) {
+        if (g_win_chords[i].vk == vk && g_win_chords[i].fs == fs) id = g_win_chords[i].id;
+    }
+    ReleaseSRWLockShared(&g_hk_lock);
+    if (recording) {
+        DWORD foreground = 0;
+        GetWindowThreadProcessId(GetForegroundWindow(), &foreground);
+        if (foreground != GetCurrentProcessId() || !switchblade_win_record_chord(host, vk, fs)) return false;
+    } else if (!id || !blood_ui_post_event(host, 11u, 0, id, 0)) {
+        return false;
+    }
+    h_consumed[vk] = true;
+    hk_send_mask();
+    return true;
+}
+
 static LRESULT CALLBACK hk_proc(int code, WPARAM wp, LPARAM lp) {
     if (code < 0) return CallNextHookEx(g_hk_hook, code, wp, lp);
     if (wp != WM_KEYDOWN && wp != WM_KEYUP && wp != WM_SYSKEYDOWN && wp != WM_SYSKEYUP) {
@@ -194,6 +236,7 @@ static LRESULT CALLBACK hk_proc(int code, WPARAM wp, LPARAM lp) {
 
     bool down = wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN;
     HkConfig c = hk_config();
+    if (hk_win_chord(c.host, k->vkCode, down)) return 1;
 
     if (c.cmd_tab) {
         if (down && k->vkCode == VK_TAB) {
@@ -268,6 +311,10 @@ static bool hk_handle_msg(UINT msg) {
         hk_reset_cmd_tab();
         return true;
     }
+    if (msg == SB_HK_MSG_RESET_CHORDS) {
+        memset(h_consumed, 0, sizeof(h_consumed));
+        return true;
+    }
     return false;
 }
 
@@ -284,6 +331,7 @@ static void CALLBACK hk_win_event_proc(HWINEVENTHOOK hook, DWORD event, HWND hwn
     (void)event_time;
     if (event != EVENT_SYSTEM_DESKTOPSWITCH) return;
     DWORD tid = GetCurrentThreadId();
+    (void)PostThreadMessageW(tid, SB_HK_MSG_RESET_CHORDS, 0u, 0u);
     (void)PostThreadMessageW(tid, SB_HK_MSG_RESET_HYPER, 0u, 0u);
     (void)PostThreadMessageW(tid, SB_HK_MSG_RESET_CMD_TAB, 0u, 0u);
 }
@@ -306,6 +354,7 @@ static DWORD WINAPI hk_thread_proc(LPVOID param) {
     if (ev_hook) (void)UnhookWinEvent(ev_hook);
     if (g_hk_hook) (void)UnhookWindowsHookEx(g_hk_hook);
     g_hk_hook = NULL;
+    memset(h_consumed, 0, sizeof(h_consumed));
     hk_reset_hyper();
     hk_reset_cmd_tab();
     return 0u;
@@ -359,6 +408,8 @@ void switchblade_win_keys_shutdown(void) {
     AcquireSRWLockExclusive(&g_hk_lock);
     g_hk_hyper_on = false;
     g_hk_cmd_tab_on = false;
+    g_recording = false;
+    g_chord_count = 0;
     ReleaseSRWLockExclusive(&g_hk_lock);
     AcquireSRWLockExclusive(&g_hk_lifecycle);
     hk_stop_locked();
@@ -369,7 +420,7 @@ static bool hk_refresh(void) {
     bool want;
     bool live = false;
     AcquireSRWLockShared(&g_hk_lock);
-    want = g_hk_hyper_on || g_hk_cmd_tab_on;
+    want = g_hk_hyper_on || g_hk_cmd_tab_on || g_recording || g_chord_count;
     ReleaseSRWLockShared(&g_hk_lock);
     AcquireSRWLockExclusive(&g_hk_lifecycle);
     if (want) {
@@ -379,6 +430,40 @@ static bool hk_refresh(void) {
     }
     ReleaseSRWLockExclusive(&g_hk_lifecycle);
     return live;
+}
+
+uint64_t switchblade_mac_set_hotkey_recorder(uint64_t host, uint64_t enabled) {
+    AcquireSRWLockExclusive(&g_hk_lock);
+    g_recording = enabled && host;
+    if (host) g_hk_host = host;
+    ReleaseSRWLockExclusive(&g_hk_lock);
+    bool live = hk_refresh();
+    return enabled && live;
+}
+
+bool switchblade_win_bind_chord(uint64_t host, UINT id, UINT fs, UINT vk) {
+    if (!host || !id || (vk && (!(fs & MOD_WIN) || !hk_win_key(vk)))) return false;
+    fs &= ~MOD_NOREPEAT;
+    AcquireSRWLockExclusive(&g_hk_lock);
+    for (unsigned i = 0; i < g_chord_count; ++i) {
+        if (g_win_chords[i].id == id) {
+            g_win_chords[i] = g_win_chords[--g_chord_count];
+            break;
+        }
+        if (vk && g_win_chords[i].vk == vk && g_win_chords[i].fs == fs) {
+            ReleaseSRWLockExclusive(&g_hk_lock);
+            return false;
+        }
+    }
+    bool added = vk && g_chord_count < ARRAYSIZE(g_win_chords);
+    if (added) {
+        g_hk_host = host;
+        g_win_chords[g_chord_count++] = (typeof(g_win_chords[0])){ id, fs, vk };
+    }
+    ReleaseSRWLockExclusive(&g_hk_lock);
+    bool live = hk_refresh();
+    if (added && !live) (void)switchblade_win_bind_chord(host, id, 0, 0);
+    return !vk || (added && live);
 }
 
 static void hk_post_reset(bool hyper, bool cmd_tab) {

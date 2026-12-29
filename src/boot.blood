@@ -355,8 +355,13 @@ pub fn app_boot(host: HostHandle, args: Vec<str>, options: CliOptions, reuse_hos
         if !(st.mode is ViewMode.Onboarding) { app_prefetch_live_widgets(mut st, host) }
         let _ = host_dict_lookup(" ")
         app_probe_hotkey_apps(mut st)
-        for key in app_sync_custom_hotkeys(st, host) {
+        let failed_hotkeys = app_sync_custom_hotkeys(st, host)
+        for key in failed_hotkeys {
             app_log(mut st.logs, "switchblade: shortcut for $key unavailable")
+        }
+        if platform.is_windows() && failed_hotkeys.len() == 0 && app_hotkey_enabled(st, "cmd:clipboard") &&
+            OverrideStore.get_hotkey(st.overrides, "cmd:clipboard") is .Some {
+            app_log(mut st.logs, "switchblade: global Clipboard shortcut registered")
         }
         if defer_file_index {
             st.rt.idx_stale = true
