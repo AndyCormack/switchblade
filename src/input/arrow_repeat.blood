@@ -35,11 +35,13 @@ priv fn app_dispatch_nav_key(mut st: LauncherState, mut vs: LauncherViewState, h
     let mode = st.mode
     let actions = st.overlay.actions.open
     let before = arrow_selection(st)
+    let strip = st.live.strip_sel
+    let expanded = st.panel.labs_root_expanded
     app_handle_key(mut st, mut vs, host, key, mods, now_ns)
     if !st.platform.is_windows() || mods != 0 || !st.visible || st.mode != mode || actions != st.overlay.actions.open { return () }
     if key != KEY_UP && key != KEY_DOWN && key != KEY_LEFT && key != KEY_RIGHT { return () }
-    // A caret move or editor shortcut doesn't change the selected row.
-    if arrow_selection(st) == before { return () }
+    let root_moved = mode is ViewMode.Root && (strip != st.live.strip_sel || expanded != st.panel.labs_root_expanded)
+    if !root_moved && arrow_selection(st) == before { return () }
     st.panel.arrow = ArrowRepeat { key, mode, actions, next_ns: now_ns + st.overrides.arrow_delay_ms * 1_000_000 }
 }
 

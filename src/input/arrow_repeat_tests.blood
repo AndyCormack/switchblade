@@ -54,6 +54,34 @@ test "Windows arrow holds keep the local cadence across native repeats until rel
     }
 }
 
+test "Holding Down into the first launcher row continues from compact search and widget focus" {
+    provide { std.sys.Host, AppTest } {
+        let host = HostHandle { raw: 0 }
+        let vs = LauncherViewState.new()
+        let st = test_launcher(ViewMode.Root, true)
+        st.visible = true
+        st.platform = Platform.Windows
+        st.catalog.cat = CatalogIndex.demo()
+        st.rows = [
+            row_from_app(st.catalog.cat.apps[1], 1, false, RankReceipt {}),
+            row_from_app(st.catalog.cat.apps[3], 3, false, RankReceipt {}),
+        ]
+        st.overrides.labs_focused_search = true
+        app_dispatch_nav_key(mut st, mut vs, host, KEY_DOWN, 0, 0)
+        assert st.panel.labs_root_expanded && st.selected == 0
+        app_arrow_tick(mut st, mut vs, host, 110_000_000)
+        assert st.selected == 1
+        st.live.widgets_cfg = WidgetConfig.from_slug_list("clipboard")
+        app_sync_live_widgets(mut st, 1000)
+        st.selected = 0
+        st.live.strip_sel = .Some(0)
+        app_dispatch_nav_key(mut st, mut vs, host, KEY_DOWN, 0, 200_000_000)
+        assert st.live.strip_sel is .None && st.selected == 0
+        app_arrow_tick(mut st, mut vs, host, 310_000_000)
+        assert st.selected == 1
+    }
+}
+
 test "Arrow acceleration leaves text, modified arrows and other platforms alone" {
     provide { std.sys.Host, AppTest } {
         let host = HostHandle { raw: 0 }
