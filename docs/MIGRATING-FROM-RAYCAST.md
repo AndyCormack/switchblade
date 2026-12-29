@@ -25,7 +25,9 @@ agent-assisted migration, including scripts, aliases and shortcuts.
 
 Turn on **Settings > General > Auto-Expand Snippets**. Try a single-line keyword
 in a writable text field. The app needs Windows UI Automation text events,
-a readable caret and a selectable keyword. Password fields, known password
+a readable caret and a selectable keyword. In Chromium address bars and Start
+search, a field with only a writable value can expand a single-line keyword
+that fills the field. Password fields, known password
 managers and terminal hosts are excluded. Keywords use 2 to 32 printable ASCII
 characters. Use the Snippets menu for editors without accessibility support.
 
@@ -34,10 +36,15 @@ the field to replace the whole value only when the keyword is the entire text.
 It never types Enter in these fields. A few document editors including Notepad
 and Word accept Enter directly.
 
-For multiline snippets inside a draft, you can opt into temporary paste by
-starting Switchblade with the environment variable
-`SWITCHBLADE_SNIPPET_PASTE=1`. Quit the running copy first. This applies to
-all automatic expansions that need the fallback. Other apps can read the text
+Switchblade first tries to replace the selection in native Windows controls
+or set the complete value when the keyword is the only text. Native selection
+replacement is one undoable edit. Other editors control their own undo history.
+
+Temporary paste is optional. Set `SWITCHBLADE_SNIPPET_PASTE=1` for multiline
+fallback where Enter could submit, or `SWITCHBLADE_SNIPPET_PASTE=all` to allow
+paste for single-line and multiline fallbacks. Restart Switchblade after changing
+the variable. A timed-out direct edit won't trigger a second insertion.
+Other apps can read the text
 during paste. Switchblade marks it for exclusion from Windows clipboard history,
 then tries to restore the prior text unless you copied something else. It skips
 paste for images, unknown formats or more than 8 MiB of clipboard data.

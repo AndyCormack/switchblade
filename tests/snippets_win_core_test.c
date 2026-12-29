@@ -12,6 +12,9 @@ static void test_exe_policy(void) {
     assert(snip_exe_class("notepad.exe") == SNIP_EXE_SUPPORTED);
     assert(snip_exe_class("C:\\Program Files\\Microsoft VS Code\\Code.exe") == SNIP_EXE_SUPPORTED);
     assert(snip_exe_class("chrome.exe") == SNIP_EXE_SUPPORTED);
+    assert(snip_address_host("Chromium.exe") && snip_address_host("chrome.exe"));
+    assert(snip_search_host("SearchHost.exe") && snip_search_host("StartMenuExperienceHost.exe"));
+    assert(!snip_search_host("explorer.exe") && !snip_address_host("other-app.exe"));
     assert(snip_exe_class("winword.exe") == SNIP_EXE_SUPPORTED);
     assert(snip_exe_class("windowsterminal.exe") == SNIP_EXE_UNSUPPORTED);
     assert(snip_multiline_editor("notepad.exe"));

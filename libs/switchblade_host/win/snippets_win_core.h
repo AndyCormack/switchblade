@@ -101,6 +101,20 @@ static inline bool snip_accepts_field(SnipExeClass app, bool edit, bool document
     return app == SNIP_EXE_VERIFY_EDIT && edit && readonly_known;
 }
 
+static inline bool snip_search_host(const char *exe) {
+    static const char *const hosts[] = {
+        "SearchHost.exe", "SearchApp.exe", "SearchUI.exe", "StartMenuExperienceHost.exe",
+    };
+    return snip_exe_in_list(snip_base_name(exe), hosts, sizeof(hosts) / sizeof(hosts[0]));
+}
+
+static inline bool snip_address_host(const char *exe) {
+    static const char *const hosts[] = {
+        "chrome.exe", "chromium.exe", "msedge.exe", "brave.exe", "vivaldi.exe", "opera.exe", "arc.exe",
+    };
+    return snip_exe_in_list(snip_base_name(exe), hosts, sizeof(hosts) / sizeof(hosts[0]));
+}
+
 static inline bool snip_multiline_editor(const char *exe) {
     static const char *const editors[] = {
         "notepad.exe", "notepad++.exe", "wordpad.exe", "winword.exe", "sublime_text.exe",

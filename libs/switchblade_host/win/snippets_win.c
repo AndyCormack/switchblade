@@ -4,7 +4,7 @@
 //   on a dedicated MTA worker thread so the UI thread never blocks on UIA calls or sleeps.
 // - Tracks focus with AddFocusChangedEventHandler and attaches text/value listeners with
 //   TreeScope_Element only to the currently focused editor (never desktop-root TreeScope_Subtree).
-// - Reads only a bounded caret-local tail (<= 96 UTF-16 units) and never installs a keyboard hook
+// - Matches a bounded caret-local tail or a whole search keyword and never installs a keyboard hook
 //   or keeps general typed text.
 // - Skips Switchblade itself, password managers, password/read-only/unknown fields, non-editors and
 //   headless runs; re-checks foreground focus and the caret selection immediately before replacing.
@@ -43,6 +43,7 @@
 #define __UIA_MetadataIds_MODULE_DEFINED__
 #include <UIAutomationCore.h>
 #include <UIAutomationClient.h>
+#include <UIAutomationCoreApi.h>
 #include <oleauto.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -59,6 +60,7 @@ enum {
     SNIP_UIA_TEXT_CHANGED_EVENT_ID = 20015,
     SNIP_UIA_VALUE_PROPERTY_ID = 30045,
     SNIP_UIA_VALUE_IS_READONLY_PROPERTY_ID = 30046,
+    SNIP_UIA_COMBO_CONTROL_TYPE_ID = 50003,
     SNIP_UIA_EDIT_CONTROL_TYPE_ID = 50004,
     SNIP_UIA_DOCUMENT_CONTROL_TYPE_ID = 50030,
 };
@@ -134,15 +136,14 @@ typedef struct {
     IUIAutomationTextPattern *tp;
 } SnipPendingCom;
 
-// A bounded tail hash of the text we just typed. UIA may deliver our own SendInput events after the
-// short time-based suppression; while the tail is still exactly this, ignore them so an expansion
-// that ends in a keyword cannot expand again.
+// Ignore the expansion and a single undo restoring its keyword until the field changes.
 typedef struct {
     bool active;
     DWORD pid;
-    uint64_t at_ms;
     uint64_t hash;
     uint32_t len;
+    uint64_t before_hash;
+    uint32_t before_len;
     IUIAutomationElement *focus;
 } SnipSelf;
 
@@ -412,7 +413,22 @@ static bool snip_worker_sleep(DWORD ms) {
     return false;
 }
 
-// Focus callbacks can arrive after another window has already taken focus.
+static bool snip_search_field(IUIAutomationElement *el, const char *exe) {
+    if (snip_search_host(exe)) return true;
+    if (!snip_address_host(exe)) return false;
+    BSTR name = NULL;
+    bool address = SUCCEEDED(IUIAutomationElement_get_CurrentClassName(el, &name)) && name &&
+        (!_wcsicmp(name, L"OmniboxViewViews") || !_wcsicmp(name, L"Chrome_OmniboxView"));
+    SysFreeString(name);
+    if (!address) {
+        BSTR id = NULL;
+        address = SUCCEEDED(IUIAutomationElement_get_CurrentAutomationId(el, &id)) && id &&
+            !_wcsicmp(id, L"view_omnibox");
+        SysFreeString(id);
+    }
+    return address;
+}
+
 static IUIAutomationElement *snip_focused_editor(SnipWorker *w, DWORD pid, bool *return_safe) {
     char exe[512];
     if (!pid || pid == GetCurrentProcessId() || !snip_exe_for_pid(pid, exe, sizeof(exe))) return NULL;
@@ -437,10 +453,20 @@ static IUIAutomationElement *snip_focused_editor(SnipWorker *w, DWORD pid, bool 
     VariantInit(&ro);
     bool known = SUCCEEDED(IUIAutomationElement_GetCurrentPropertyValueEx(
         el, SNIP_UIA_VALUE_IS_READONLY_PROPERTY_ID, TRUE, &ro)) && ro.vt == VT_BOOL;
-    bool document = type == SNIP_UIA_DOCUMENT_CONTROL_TYPE_ID;
-    bool allowed = snip_accepts_field(app, type == SNIP_UIA_EDIT_CONTROL_TYPE_ID,
-                                      document, password, known, known && ro.boolVal != VARIANT_FALSE);
+    BOOL readonly = known && ro.boolVal != VARIANT_FALSE;
     VariantClear(&ro);
+    bool document = type == SNIP_UIA_DOCUMENT_CONTROL_TYPE_ID;
+    bool edit = type == SNIP_UIA_EDIT_CONTROL_TYPE_ID ||
+        (type == SNIP_UIA_COMBO_CONTROL_TYPE_ID && snip_search_field(el, exe));
+    if (edit && !known && snip_search_field(el, exe)) {
+        IUIAutomationValuePattern *value = NULL;
+        if (SUCCEEDED(IUIAutomationElement_GetCurrentPatternAs(el, SNIP_UIA_VALUEPATTERN_ID,
+                &IID_IUIAutomationValuePattern, (void **)&value)) && value) {
+            known = SUCCEEDED(IUIAutomationValuePattern_get_CurrentIsReadOnly(value, &readonly));
+            IUIAutomationValuePattern_Release(value);
+        }
+    }
+    bool allowed = snip_accepts_field(app, edit, document, password, known, readonly);
     if (!allowed) {
         IUIAutomationElement_Release(el);
         return NULL;
@@ -463,14 +489,20 @@ static IUIAutomationTextPattern *snip_text_pattern(IUIAutomationElement *el) {
 // Read at most SNIP_SCAN_MAX_UTF16 + 1 code units before a collapsed caret. The extra unit is the
 // lookbehind for an alphanumeric keyword boundary; a short read means the document start was reached.
 static bool snip_selection_tail(IUIAutomationTextPattern *tp, wchar_t *tail, uint32_t cap,
-                                uint32_t *tail_len, bool *boundary_known) {
+                                uint32_t *tail_len, bool *boundary_known, bool *no_caret) {
     if (!tp || !tail || cap < 2u || !tail_len || !boundary_known) return false;
     *tail_len = 0u;
     *boundary_known = false;
     IUIAutomationTextRangeArray *sel = NULL;
-    if (FAILED(IUIAutomationTextPattern_GetSelection(tp, &sel)) || !sel) return false;
+    HRESULT hr = IUIAutomationTextPattern_GetSelection(tp, &sel);
+    if (FAILED(hr) || !sel) {
+        if (no_caret) *no_caret = hr == E_NOTIMPL || hr == (HRESULT)UIA_E_NOTSUPPORTED;
+        return false;
+    }
     int count = 0;
-    if (FAILED(IUIAutomationTextRangeArray_get_Length(sel, &count)) || count != 1) {
+    hr = IUIAutomationTextRangeArray_get_Length(sel, &count);
+    if (FAILED(hr) || count != 1) {
+        if (no_caret) *no_caret = SUCCEEDED(hr) && count == 0;
         IUIAutomationTextRangeArray_Release(sel);
         return false;
     }
@@ -545,6 +577,28 @@ static const SnipRule *snip_find_rule(const SnipRuleSet *rules, const wchar_t *t
     return NULL;
 }
 
+// Some omnibox and Start providers expose only ValuePattern. A value has
+// no caret position, so it can only identify a complete, standalone keyword.
+static bool snip_search_value(IUIAutomationElement *el, DWORD pid, wchar_t *tail, uint32_t *len) {
+    char exe[512];
+    if (!snip_exe_for_pid(pid, exe, sizeof(exe)) || !snip_search_field(el, exe)) return false;
+    IUIAutomationValuePattern *value = NULL;
+    if (FAILED(IUIAutomationElement_GetCurrentPatternAs(el, SNIP_UIA_VALUEPATTERN_ID,
+            &IID_IUIAutomationValuePattern, (void **)&value)) || !value) return false;
+    BSTR current = NULL;
+    BOOL readonly = TRUE;
+    bool ok = SUCCEEDED(IUIAutomationValuePattern_get_CurrentIsReadOnly(value, &readonly)) && !readonly &&
+        SUCCEEDED(IUIAutomationValuePattern_get_CurrentValue(value, &current)) &&
+        snip_keyword_ascii(current, SysStringLen(current));
+    if (ok) {
+        *len = SysStringLen(current);
+        wmemcpy(tail, current, *len);
+    }
+    SysFreeString(current);
+    IUIAutomationValuePattern_Release(value);
+    return ok;
+}
+
 static uint64_t snip_hash_wchars(const wchar_t *text, uint32_t len) {
     uint64_t h = 1469598103934665603uLL;
     for (uint32_t i = 0u; i < len; i++) {
@@ -559,16 +613,12 @@ static void snip_self_clear(SnipWorker *w) {
     memset(&w->self, 0, sizeof(w->self));
 }
 
-// True only while the focused field still holds exactly the bounded tail we typed. A differing tail
-// is a real change (or the user moved on), so the guard clears and lets normal tracking continue.
 static bool snip_self_matches(SnipWorker *w, IUIAutomationElement *focus, DWORD pid,
                               const wchar_t *tail, uint32_t len) {
     if (!w->self.active) return false;
-    if (GetTickCount64() - w->self.at_ms > 10000uLL) {
-        snip_self_clear(w);
-        return false;
-    }
-    if (w->self.pid != pid || w->self.len != len || w->self.hash != snip_hash_wchars(tail, len)) {
+    uint64_t hash = snip_hash_wchars(tail, len);
+    bool restored = w->self.before_len == len && w->self.before_hash == hash;
+    if (w->self.pid != pid || (!restored && (w->self.len != len || w->self.hash != hash))) {
         snip_self_clear(w);
         return false;
     }
@@ -587,7 +637,6 @@ static void snip_self_arm(SnipWorker *w, IUIAutomationElement *focus, DWORD pid,
     IUIAutomationElement_AddRef(focus);
     w->self.focus = focus;
     w->self.pid = pid;
-    w->self.at_ms = GetTickCount64();
     w->self.hash = snip_hash_wchars(tail, len);
     w->self.len = len;
     w->self.active = true;
@@ -616,7 +665,7 @@ static void snip_self_arm_from_current(SnipWorker *w, DWORD pid, HWND target,
             wchar_t tail[SNIP_SCAN_MAX_UTF16 + 1u];
             uint32_t tail_len = 0u;
             bool boundary_known = false;
-            if (snip_selection_tail(tp, tail, (uint32_t)(sizeof(tail) / sizeof(tail[0])), &tail_len, &boundary_known)) {
+            if (snip_selection_tail(tp, tail, ARRAYSIZE(tail), &tail_len, &boundary_known, NULL)) {
                 uint64_t hash = snip_hash_wchars(tail, tail_len);
                 bool changed = hash != pre_hash || tail_len != pre_len;
                 if (changed && have && tail_len == prev_len && hash == prev_hash) {
@@ -706,21 +755,6 @@ static bool snip_type_utf16(const wchar_t *text, uint32_t len, DWORD pid, HWND t
     return true;
 }
 
-static bool snip_type_utf8(const uint8_t *text, uint64_t len, DWORD pid, HWND target) {
-    if (!text || len == 0u || len > SNIP_AUTOEXPAND_MAX) return false;
-    int wlen = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)text, (int)len, NULL, 0);
-    if (wlen <= 0) return false;
-    wchar_t *wide = (wchar_t *)malloc(((size_t)wlen + 1u) * sizeof(wchar_t));
-    if (!wide) return false;
-    if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)text, (int)len, wide, wlen) != wlen) {
-        free(wide);
-        return false;
-    }
-    bool ok = snip_type_utf16(wide, (uint32_t)wlen, pid, target);
-    free(wide);
-    return ok;
-}
-
 static bool snip_left_arrows(DWORD pid, HWND target, uint64_t count) {
     if (count == 0u) return true;
     if (count > SNIP_CURSOR_MAX) return false;
@@ -796,7 +830,7 @@ static void snip_worker_publish_clear(SnipWorker *w) {
 static bool snip_worker_pending_store(SnipWorker *w, const SnipRule *rule,
                                       IUIAutomationElement *focus, IUIAutomationTextPattern *tp,
                                       DWORD pid, HWND target, bool return_safe) {
-    if (!rule || !focus || !tp || rule->kw_len > SNIP_MAX_KEYWORD_UTF16) return false;
+    if (!rule || !focus || rule->kw_len > SNIP_MAX_KEYWORD_UTF16) return false;
     char *tpl = (char *)malloc((size_t)rule->tpl_len + 1u);
     if (!tpl) return false;
     memcpy(tpl, rule->tpl, rule->tpl_len);
@@ -847,6 +881,7 @@ static bool snip_worker_pending_store(SnipWorker *w, const SnipRule *rule,
 }
 
 static void snip_worker_unwatch(SnipWorker *w) {
+    snip_self_clear(w);
     if (!w->watched) return;
     if (w->uia) {
         if (w->watched_text) {
@@ -919,22 +954,25 @@ static void snip_worker_match(SnipWorker *w) {
     }
 
     IUIAutomationTextPattern *tp = snip_text_pattern(focus);
-    if (!tp) {
-        IUIAutomationElement_Release(focus);
-        return;
-    }
     wchar_t tail[SNIP_SCAN_MAX_UTF16 + 1u];
     uint32_t tail_len = 0u;
     bool boundary_known = false;
-    bool read_ok = snip_selection_tail(tp, tail, (uint32_t)(sizeof(tail) / sizeof(tail[0])), &tail_len, &boundary_known);
+    bool no_caret = !tp;
+    bool read_ok = snip_selection_tail(tp, tail, ARRAYSIZE(tail), &tail_len, &boundary_known, &no_caret);
+    if (no_caret && snip_search_value(focus, fg_pid, tail, &tail_len)) {
+        if (tp) IUIAutomationTextPattern_Release(tp);
+        tp = NULL;
+        read_ok = boundary_known = true;
+    }
     if (read_ok && snip_self_matches(w, focus, fg_pid, tail, tail_len)) {
-        IUIAutomationTextPattern_Release(tp);
+        if (tp) IUIAutomationTextPattern_Release(tp);
         IUIAutomationElement_Release(focus);
         return;
     }
     if (read_ok) {
         const SnipRule *rule = snip_find_rule(w->rules, tail, tail_len, boundary_known);
-        if (rule && snip_worker_pending_store(w, rule, focus, tp, fg_pid, fg, return_safe)) {
+        if (rule && (tp || rule->kw_len == tail_len) &&
+            snip_worker_pending_store(w, rule, focus, tp, fg_pid, fg, return_safe)) {
             focus = NULL;
             tp = NULL;
         }
@@ -962,8 +1000,12 @@ static void snip_worker_apply(SnipWorker *w, const SnipApplyReq *req) {
     wchar_t tail[SNIP_SCAN_MAX_UTF16 + 1u];
     uint32_t tail_len = 0u;
     bool boundary_known = false;
-    if (!snip_selection_tail(w->pending.tp, tail, (uint32_t)(sizeof(tail) / sizeof(tail[0])), &tail_len, &boundary_known) ||
-        !snip_tail_matches(tail, tail_len, w->pending.kw, w->pending.kw_len, boundary_known)) {
+    bool matches = w->pending.tp
+        ? snip_selection_tail(w->pending.tp, tail, ARRAYSIZE(tail), &tail_len, &boundary_known, NULL) &&
+          snip_tail_matches(tail, tail_len, w->pending.kw, w->pending.kw_len, boundary_known)
+        : snip_search_value(w->pending.focus, pid, tail, &tail_len) &&
+          snip_exact_keyword(tail, tail_len, w->pending.kw, w->pending.kw_len);
+    if (!matches) {
         snip_worker_pending_clear(w);
         return;
     }
@@ -975,7 +1017,12 @@ static void snip_worker_apply(SnipWorker *w, const SnipApplyReq *req) {
     if (edited && req->cursor_back > 0u && snip_worker_sleep(20u)) {
         (void)snip_left_arrows(pid, target, req->cursor_back);
     }
-    if (edited) snip_self_arm_from_current(w, pid, target, pre_hash, pre_len);
+    if (edited) {
+        snip_self_arm(w, w->pending.focus, pid, tail, pre_len);
+        if (w->pending.tp) snip_self_arm_from_current(w, pid, target, pre_hash, pre_len);
+        w->self.before_hash = pre_hash;
+        w->self.before_len = pre_len;
+    }
     snip_worker_pending_clear(w);
 }
 

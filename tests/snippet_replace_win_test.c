@@ -53,6 +53,8 @@ static DWORD owner(HWND window, DWORD *pid) {
 #define SendInput(n,inputs,size) ((void)(inputs), abort(), (n))
 
 #include "../libs/switchblade_host/win/snippets_win.c"
+#undef CreateWindowExW
+#undef DestroyWindow
 
 uint64_t switchblade_mac_ax_is_trusted(void) { return 1; }
 uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_t a, int64_t b) {
@@ -62,9 +64,12 @@ uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_
 
 static const wchar_t *field;
 static BSTR replacement;
+static HRESULT set_result = S_OK;
 
 static HRESULT STDMETHODCALLTYPE set_value(IUIAutomationValuePattern *self, BSTR text) {
     (void)self;
+    assert(!replacement);
+    if (set_result != S_OK) return set_result;
     replacement = SysAllocStringLen(text, SysStringLen(text));
     return S_OK;
 }
@@ -72,6 +77,18 @@ static HRESULT STDMETHODCALLTYPE set_value(IUIAutomationValuePattern *self, BSTR
 static HRESULT STDMETHODCALLTYPE get_readonly(IUIAutomationValuePattern *self, BOOL *out) {
     (void)self;
     *out = FALSE;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE get_value(IUIAutomationValuePattern *self, BSTR *out) {
+    (void)self;
+    *out = SysAllocString(field);
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE no_handle(IUIAutomationElement *self, UIA_HWND *out) {
+    (void)self;
+    *out = 0;
     return S_OK;
 }
 
@@ -97,7 +114,7 @@ static HRESULT STDMETHODCALLTYPE pattern(IUIAutomationElement *self, PATTERNID i
     (void)self; (void)iid;
     assert(id == SNIP_UIA_VALUEPATTERN_ID);
     static IUIAutomationValuePatternVtbl methods = {
-        .SetValue = set_value, .get_CurrentIsReadOnly = get_readonly, .Release = release_value,
+        .SetValue = set_value, .get_CurrentIsReadOnly = get_readonly, .get_CurrentValue = get_value, .Release = release_value,
     };
     static IUIAutomationValuePattern value = { &methods };
     *out = &value;
@@ -105,7 +122,7 @@ static HRESULT STDMETHODCALLTYPE pattern(IUIAutomationElement *self, PATTERNID i
 }
 
 static void direct_replace(void) {
-    IUIAutomationElementVtbl element_methods = { .GetCurrentPatternAs = pattern };
+    IUIAutomationElementVtbl element_methods = { .GetCurrentPatternAs = pattern, .get_CurrentNativeWindowHandle = no_handle };
     IUIAutomationElement focus = { &element_methods };
     IUIAutomationTextPatternVtbl methods = { .get_DocumentRange = document };
     IUIAutomationTextPattern text = { &methods };
@@ -122,13 +139,58 @@ static void direct_replace(void) {
     assert(snip_replace(&w, &req) && !opens);
     assert(SysStringLen(replacement) == 12 && !wcscmp(replacement, L"first\nsecond"));
     SysFreeString(replacement);
+    replacement = NULL;
+
+    uint8_t single[] = "hello \xf0\x9f\x98\x81";
+    SetEnvironmentVariableW(L"SWITCHBLADE_SNIPPET_PASTE", L"all");
+    req = (SnipApplyReq){ .text = single, .text_len = sizeof(single) - 1 };
+    set_result = (HRESULT)UIA_E_TIMEOUT;
+    assert(!snip_replace(&w, &req) && !opens && !replacement);
+    set_result = S_OK;
+    assert(snip_replace(&w, &req) && !opens);
+    assert(!wcscmp(replacement, L"hello \xd83d\xde01"));
+    SysFreeString(replacement);
+    replacement = NULL;
+    field = L";sig trailing";
+    assert(!snip_set_keyword_value(&w, NULL) && !replacement);
+    w.pending.tp = NULL;
+    assert(!snip_replace(&w, &req) && !replacement);
+    field = L"prefix ;sig";
+    assert(!snip_replace(&w, &req) && !replacement);
+    field = L";sig";
+    assert(snip_replace(&w, &req) && !opens);
+    assert(!wcscmp(replacement, L"hello \xd83d\xde01"));
+    SysFreeString(replacement);
+    replacement = NULL;
+    req = (SnipApplyReq){ .text = body, .text_len = sizeof(body) - 1 };
+    assert(!snip_replace(&w, &req) && !opens && !replacement);
+}
+
+static void native_selection(void) {
+    HWND edit = CreateWindowExW(0, L"Edit", L"before ;sig after", 0, 0, 0, 400, 40, HWND_MESSAGE, NULL, NULL, NULL);
+    assert(edit);
+    SendMessageW(edit, EM_SETSEL, 7, 10);
+    assert(!snip_replace_selection(edit, 4, L"wrong"));
+    SendMessageW(edit, EM_SETSEL, 7, 11);
+    assert(snip_replace_selection(edit, 4, L"hello \xd83d\xde01"));
+    wchar_t text[64];
+    GetWindowTextW(edit, text, ARRAYSIZE(text));
+    assert(!wcscmp(text, L"before hello \xd83d\xde01 after"));
+    assert(SendMessageW(edit, EM_UNDO, 0, 0));
+    GetWindowTextW(edit, text, ARRAYSIZE(text));
+    assert(!wcscmp(text, L"before ;sig after"));
+    DestroyWindow(edit);
 }
 
 static void temporary_paste(void) {
     SnipPaste paste = {0};
     clip = snip_copy_bytes(L"original", sizeof(L"original"));
     SetEnvironmentVariableW(L"SWITCHBLADE_SNIPPET_PASTE", L"1");
-    assert(snip_paste_enabled());
+    assert(snip_paste_enabled(true) && !snip_paste_enabled(false));
+    SetEnvironmentVariableW(L"SWITCHBLADE_SNIPPET_PASTE", L"all");
+    assert(snip_paste_enabled(true) && snip_paste_enabled(false));
+    SetEnvironmentVariableW(L"SWITCHBLADE_SNIPPET_PASTE", L"allow");
+    assert(!snip_paste_enabled(true) && !snip_paste_enabled(false));
     assert(snip_begin_paste(&paste, L"one\ntwo"));
     assert(excluded && !wcscmp(GlobalLock(clip), L"one\ntwo"));
     GlobalUnlock(clip);
@@ -148,6 +210,7 @@ static void temporary_paste(void) {
 
 int main(void) {
     direct_replace();
+    native_selection();
     temporary_paste();
     return 0;
 }

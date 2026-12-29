@@ -1,4 +1,4 @@
-// Optional temporary paste for editors where Return can submit. Never discard
+// Optional temporary paste. Never discard
 // clipboard formats we cannot reconstruct, or overwrite a newer copy.
 #pragma once
 
@@ -14,9 +14,10 @@ typedef struct {
     unsigned count;
 } SnipPaste;
 
-static bool snip_paste_enabled(void) {
-    wchar_t flag[2];
-    return GetEnvironmentVariableW(L"SWITCHBLADE_SNIPPET_PASTE", flag, 2) == 1 && flag[0] == L'1';
+static bool snip_paste_enabled(bool no_enter) {
+    wchar_t flag[4];
+    DWORD n = GetEnvironmentVariableW(L"SWITCHBLADE_SNIPPET_PASTE", flag, ARRAYSIZE(flag));
+    return (no_enter && n == 1 && flag[0] == L'1') || (n == 3 && !wcscmp(flag, L"all"));
 }
 
 static HGLOBAL snip_copy_bytes(const void *data, SIZE_T size) {
