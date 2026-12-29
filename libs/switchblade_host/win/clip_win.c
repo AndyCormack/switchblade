@@ -10,6 +10,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <shellapi.h>
 #include <objbase.h>
 #include <wincodec.h>
 #include <dwmapi.h>
@@ -661,7 +662,7 @@ static uint64_t clip_read_text(uint8_t *buf, uint64_t cap, ClipTextResult *statu
     if (has_image) {
         UINT png = RegisterClipboardFormatW(L"PNG");
         *has_image = IsClipboardFormatAvailable(CF_DIB) || IsClipboardFormatAvailable(CF_DIBV5) ||
-                     (png != 0u && IsClipboardFormatAvailable(png));
+                     (png != 0u && IsClipboardFormatAvailable(png)) || IsClipboardFormatAvailable(CF_HDROP);
     }
     uint64_t n = 0u;
     HANDLE h = GetClipboardData(CF_UNICODETEXT);
@@ -1243,6 +1244,8 @@ typedef enum {
     CLIP_IMG_BUSY = 3,
 } ClipImgResult;
 
+static ClipImgResult clip_read_dropped_image(wchar_t *path, uint8_t **png, size_t *len, uint32_t *w, uint32_t *h);
+
 static ClipImgResult clip_read_clipboard_png(uint8_t **out_png, size_t *out_len, uint32_t *out_w, uint32_t *out_h,
                                              bool *has_text) {
     *out_png = NULL;
@@ -1294,7 +1297,17 @@ static ClipImgResult clip_read_clipboard_png(uint8_t **out_png, size_t *out_len,
             if (p) GlobalUnlock(h);
         }
     }
+    wchar_t path[CLIP_PATH_CAP];
+    bool file = false;
+    if (!raw && IsClipboardFormatAvailable(CF_HDROP)) {
+        HDROP drop = (HDROP)GetClipboardData(CF_HDROP);
+        if (drop && DragQueryFileW(drop, UINT_MAX, NULL, 0) == 1) {
+            UINT n = DragQueryFileW(drop, 0, NULL, 0);
+            file = n && n < ARRAYSIZE(path) && DragQueryFileW(drop, 0, path, ARRAYSIZE(path)) == n;
+        }
+    }
     CloseClipboard();
+    if (file) return clip_read_dropped_image(path, out_png, out_len, out_w, out_h);
     if (!raw) return CLIP_IMG_NONE;
 
     uint32_t w = 0u;
@@ -1388,7 +1401,8 @@ static bool clip_decode_image(const uint8_t *data, size_t len, ClipDecoded *out)
     UINT w = 0u;
     UINT h = 0u;
     bool ok = false;
-    if (SUCCEEDED(fr.frame->lpVtbl->GetSize(fr.frame, &w, &h)) && w > 0u && h > 0u && w <= 16384u && h <= 16384u) {
+    if (SUCCEEDED(fr.frame->lpVtbl->GetSize(fr.frame, &w, &h)) && w > 0u && h > 0u &&
+        w <= 16384u && h <= 16384u && (uint64_t)w * h * 4 <= CLIP_DIB_CAP) {
         bool png_in = (len >= sizeof(kClipPngSig) && memcmp(data, kClipPngSig, sizeof(kClipPngSig)) == 0);
         if (png_in) {
             out->png = (uint8_t *)malloc(len);
@@ -1408,6 +1422,62 @@ static bool clip_decode_image(const uint8_t *data, size_t len, ClipDecoded *out)
     clip_wic_frame_close(&fr);
     clip_wic_close(&wic);
     return ok;
+}
+
+// ShareX's Copy File action supplies a path, not pixels. Only snapshot one
+// local image. Don't follow directory junctions or hydrate cloud placeholders.
+static bool clip_local_image_path(wchar_t *path) {
+    if (!((path[0] >= L'A' && path[0] <= L'Z') || (path[0] >= L'a' && path[0] <= L'z')) ||
+        path[1] != L':' || path[2] != L'\\' || wcspbrk(path + 3, L":/*?")) return false;
+    const wchar_t *ext = wcsrchr(path, L'.');
+    if (!ext || (_wcsicmp(ext, L".jpg") && _wcsicmp(ext, L".jpeg") &&
+                 _wcsicmp(ext, L".png") && _wcsicmp(ext, L".bmp"))) return false;
+    // The clipboard owner may already have destroyed its temporary window.
+    // Never read an arbitrary file supplied by another application.
+    wchar_t dir[CLIP_PATH_CAP];
+    DWORD n = GetEnvironmentVariableW(L"SWITCHBLADE_SCREENSHOT_DIR", dir, ARRAYSIZE(dir));
+    if (!n || n >= ARRAYSIZE(dir)) return false;
+    while (n && dir[n - 1] == L'\\') n--;
+    if (n <= 3 || wcslen(path) <= n || path[n] != L'\\' ||
+        CompareStringOrdinal(path, (int)n, dir, (int)n, TRUE) != CSTR_EQUAL) return false;
+    wchar_t root[] = {path[0], L':', L'\\', 0};
+    if (GetDriveTypeW(root) != DRIVE_FIXED) return false;
+    for (wchar_t *part = path + 3; ; ) {
+        wchar_t *slash = wcschr(part, L'\\');
+        if (slash && (slash == part || slash[-1] == L'.' || slash[-1] == L' ')) return false;
+        if (slash) *slash = 0;
+        WIN32_FIND_DATAW info;
+        HANDLE find = FindFirstFileW(path, &info);
+        if (slash) *slash = L'\\';
+        if (find == INVALID_HANDLE_VALUE) return false;
+        FindClose(find);
+        DWORD flags = info.dwFileAttributes;
+        if ((flags & FILE_ATTRIBUTE_REPARSE_POINT) && IsReparseTagNameSurrogate(info.dwReserved0)) return false;
+        if (!slash) return !(flags & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_OFFLINE |
+                                     FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS));
+        part = slash + 1;
+    }
+}
+
+static ClipImgResult clip_read_dropped_image(wchar_t *path, uint8_t **png, size_t *len, uint32_t *w, uint32_t *h) {
+    if (!clip_local_image_path(path)) return CLIP_IMG_NONE;
+    size_t size = 0;
+    uint8_t *bytes = clip_read_file_bytes(path, CLIP_IMAGE_CAP, &size);
+    if (!bytes) return CLIP_IMG_NONE;
+    ClipDecoded image;
+    bool ok = clip_decode_image(bytes, size, &image);
+    free(bytes);
+    if (!ok) return CLIP_IMG_NONE;
+    if (image.png_len > CLIP_IMAGE_CAP) {
+        clip_decoded_free(&image);
+        return CLIP_IMG_NONE;
+    }
+    *png = image.png;
+    *len = image.png_len;
+    *w = image.w;
+    *h = image.h;
+    free(image.bgra);
+    return CLIP_IMG_OK;
 }
 
 static bool clip_write_image_to_clipboard(HWND owner, const uint8_t *dib, size_t dib_len, const uint8_t *png, size_t png_len) {

@@ -58,6 +58,13 @@ shortcuts such as Win+V can replace the system action while Switchblade runs.
 Remove the binding to return the shortcut to Windows. Win+L and Win+U stay
 with Windows.
 
+For ShareX's **Copy file to clipboard** action, set the Windows user variable
+`SWITCHBLADE_SCREENSHOT_DIR` to the local screenshot folder and restart
+Switchblade. History saves a PNG when you copy one JPEG, PNG or BMP file
+under that folder. The original clipboard still contains a file. Choose the
+image in Switchblade to paste pixels, or use ShareX's **Copy image to clipboard**
+action for direct Ctrl+V. Without the variable, file copies stay out of history.
+
 ## Build
 
 ```sh

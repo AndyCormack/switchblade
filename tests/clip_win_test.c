@@ -49,6 +49,7 @@ static int g_fake_send_input_calls = 0;
 static int g_fake_private_writes = 0;
 static char g_fake_private_path[512] = { 0 };
 static size_t g_fake_private_len = 0u;
+static uint8_t g_fake_private_png[4096];
 
 static void fake_clear_slots(void) {
     for (size_t i = 0u; i < g_slot_count; i++) {
@@ -246,7 +247,7 @@ int switchblade_win_has_previous_window(void) {
 
 uint64_t switchblade_mac_write_private_file(const uint8_t *path, uint64_t path_len,
                                             const uint8_t *data, uint64_t data_len) {
-    (void)data;
+    if (data_len <= sizeof(g_fake_private_png)) memcpy(g_fake_private_png, data, (size_t)data_len);
     g_fake_private_writes++;
     size_t n = path_len < sizeof(g_fake_private_path) - 1u ? (size_t)path_len : sizeof(g_fake_private_path) - 1u;
     memcpy(g_fake_private_path, path, n);
@@ -514,6 +515,70 @@ static void test_image_poll_busy_toctou_and_private_write(void) {
     CHECK(clip_seen_seq() == 11u);
 }
 
+static void test_copied_screenshot(void) {
+    reset_all();
+    static const uint8_t bmp[62] = {
+        'B','M',62,0,0,0,0,0,0,0,54,0,0,0,40,0,0,0,2,0,0,0,1,0,0,0,1,0,24,
+        [54] = 255, [59] = 255,
+    };
+    wchar_t temp[MAX_PATH], path[MAX_PATH];
+    CHECK(GetTempPathW(ARRAYSIZE(temp), temp) < ARRAYSIZE(temp));
+    CHECK(swprintf(path, ARRAYSIZE(path), L"%lssb-test-%lu.bmp", temp, GetCurrentProcessId()) > 0);
+    HANDLE file = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    CHECK(file != INVALID_HANDLE_VALUE);
+    if (file == INVALID_HANDLE_VALUE) return;
+    DWORD written;
+    CHECK(WriteFile(file, bmp, sizeof(bmp), &written, NULL) && written == sizeof(bmp));
+    CloseHandle(file);
+    struct { ClipDropFiles header; wchar_t names[2 * MAX_PATH + 2]; } drop = {
+        .header = { .pFiles = sizeof(ClipDropFiles), .fWide = TRUE },
+    };
+    wcscpy(drop.names, path);
+    uint8_t out[512] = {0};
+    const uint8_t *dir = (const uint8_t *)"C:/tmp/clip-images";
+    SetEnvironmentVariableW(L"SWITCHBLADE_SCREENSHOT_DIR", NULL);
+    CHECK(!clip_local_image_path(path));
+    SetEnvironmentVariableW(L"SWITCHBLADE_SCREENSHOT_DIR", L"C:\\OtherFolder");
+    CHECK(!clip_local_image_path(path));
+    SetEnvironmentVariableW(L"SWITCHBLADE_SCREENSHOT_DIR", temp);
+    wcscpy(drop.names + wcslen(path) + 1, path);
+    fake_put_bytes(CF_HDROP, &drop, sizeof(drop));
+    CHECK(!switchblade_mac_clipboard_poll_image(42, dir, strlen((const char *)dir), out, sizeof(out)));
+    CHECK(!g_fake_private_writes);
+    reset_all();
+    drop.names[wcslen(path) + 1] = 0;
+    fake_put_bytes(CF_HDROP, &drop, sizeof(drop));
+    DWORD blocked = 0;
+    fake_put_bytes(fake_RegisterClipboardFormatW(L"CanIncludeInClipboardHistory"), &blocked, sizeof(blocked));
+    CHECK(!switchblade_mac_clipboard_poll_image(42, dir, strlen((const char *)dir), out, sizeof(out)));
+    CHECK(!g_fake_private_writes);
+    reset_all();
+    fake_put_bytes(CF_HDROP, &drop, sizeof(drop));
+    CHECK(!switchblade_mac_clipboard_poll(42, out, sizeof(out)));
+    CHECK(switchblade_mac_clipboard_poll_image(42, dir, strlen((const char *)dir), out, sizeof(out)) > 0);
+    CHECK(strstr((char *)out, ".png\t2\t1\t") != NULL);
+    CHECK(g_fake_private_writes == 1 && g_fake_private_len <= sizeof(g_fake_private_png));
+    CHECK(fake_IsClipboardFormatAvailable(CF_HDROP));
+    CHECK(DeleteFileW(path));
+    ClipDecoded decoded;
+    bool ok = g_fake_private_len <= sizeof(g_fake_private_png) &&
+        clip_decode_image(g_fake_private_png, g_fake_private_len, &decoded);
+    CHECK(ok);
+    if (ok) {
+        CHECK(decoded.w == 2 && decoded.h == 1 && decoded.bgra[0] == 255 && decoded.bgra[6] == 255);
+        size_t size = 0;
+        uint8_t *dib = clip_bgra_to_dib(decoded.bgra, decoded.w, decoded.h, &size);
+        CHECK(clip_write_image_to_clipboard(NULL, dib, size, decoded.png, decoded.png_len));
+        CHECK(fake_IsClipboardFormatAvailable(CF_DIB) && fake_IsClipboardFormatAvailable(fake_RegisterClipboardFormatW(L"PNG")));
+        free(dib);
+        clip_decoded_free(&decoded);
+    }
+    CHECK(!clip_local_image_path(L"\\\\remote\\share\\shot.jpg"));
+    CHECK(!clip_local_image_path(L"C:\\files\\note.txt:shot.png"));
+    CHECK(!clip_local_image_path(L"C:\\files\\note.txt"));
+    SetEnvironmentVariableW(L"SWITCHBLADE_SCREENSHOT_DIR", NULL);
+}
+
 static void test_integrity_helper(void) {
     DWORD il = 0u;
     bool uia = false;
@@ -650,6 +715,7 @@ int main(void) {
     test_open_backoff_busy_and_toctou();
     test_secret_markers_and_owner_hwnd();
     test_image_poll_busy_toctou_and_private_write();
+    test_copied_screenshot();
     test_listener_wake_retry_and_teardown();
     test_busy_text_not_swallowed_by_image_poll();
     test_integrity_helper();

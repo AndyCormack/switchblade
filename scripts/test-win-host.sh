@@ -85,7 +85,7 @@ echo "=== camera_win_test (host 0 synthetic, no webcam) ==="
 echo "=== clip_win_test (mocked clipboard, zero real clipboard/input) ==="
 "$CC" "${CFLAGS[@]}" tests/clip_win_test.c \
   -o "$WORK/clip_win_test.exe" \
-  -luser32 -lole32 -lwindowscodecs -ldwmapi -ladvapi32 -luuid
+  -luser32 -lole32 -lwindowscodecs -ldwmapi -ladvapi32 -luuid -lshell32
 "$WORK/clip_win_test.exe"
 
 echo "=== apps_win_test (apps_win + watch_win, headless) ==="
