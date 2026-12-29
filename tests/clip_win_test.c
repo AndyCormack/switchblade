@@ -588,6 +588,9 @@ static void test_copied_image_file(void) {
     uint8_t out[512] = {0};
     const uint8_t *dir = (const uint8_t *)"C:/tmp/clip-images";
     fake_put_bytes(CF_HDROP, &drop, sizeof(drop));
+    fake_put_text(path);
+    CHECK(!switchblade_mac_clipboard_poll(42, out, sizeof(out)));
+    CHECK(switchblade_mac_read_clipboard(42, out, sizeof(out)) > 0);
     CHECK(!switchblade_mac_clipboard_poll_image(42, dir, strlen((const char *)dir), out, sizeof(out)));
     CHECK(!g_fake_private_writes);
     reset_all();
@@ -611,6 +614,11 @@ static void test_copied_image_file(void) {
     CHECK(!g_fake_private_writes);
     reset_all();
     fake_put_bytes(CF_HDROP, &drop, sizeof(drop));
+    fake_put_text(L"Photo caption");
+    CHECK(switchblade_mac_clipboard_poll(42, out, sizeof(out)) == 13);
+    reset_all();
+    fake_put_bytes(CF_HDROP, &drop, sizeof(drop));
+    fake_put_text(wcsrchr(path, L'\\') + 1);
     CHECK(!switchblade_mac_clipboard_poll(42, out, sizeof(out)));
     CHECK(switchblade_mac_clipboard_poll_image(42, dir, strlen((const char *)dir), out, sizeof(out)) > 0);
     CHECK(strstr((char *)out, ".png\t2\t1\t") != NULL);

@@ -42,8 +42,9 @@ and updates `~/Dropbox/Windows/Programs/Switchblade`. Fetches and commits alone
 do nothing. Reinstall the hook if `scripts/reference-transaction` changes.
 
 The portable release uses the local update channel. On the build PC, deployment
-restarts the running Dropbox copy in the background. The push waits while the
-panel is open or a hidden draft can still resume. A closed app stays closed.
+starts the Dropbox copy in the background, even when it was closed. If it's
+running, the updater waits until the panel and any resumable draft are idle
+before restarting. A local build without deployment leaves it alone.
 Other PCs pick up synced builds on their next launch. The program folder contains binaries and licences,
 icons and the deployed commit ID. Settings and snippets stay in your profile.
 
@@ -66,7 +67,8 @@ Switchblade skips network paths, symbolic links and cloud files that need downlo
 
 When a Windows app copies both an image and plain text, Switchblade puts the
 image first in history and the text just below it. Choose either entry to
-paste it separately. The original clipboard stays unchanged.
+paste it separately. A filename or path that matches the copied file is
+skipped. The original clipboard stays unchanged.
 
 ## Build
 

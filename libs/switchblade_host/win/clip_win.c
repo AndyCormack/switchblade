@@ -646,6 +646,31 @@ typedef enum {
     CLIP_TEXT_BUSY = 3,
 } ClipTextResult;
 
+// Some file managers publish the same file list as Unicode text alongside CF_HDROP.
+static bool clip_is_file_list(const wchar_t *text, size_t len) {
+    if (!len || !IsClipboardFormatAvailable(CF_HDROP)) return false;
+    HDROP drop = (HDROP)GetClipboardData(CF_HDROP);
+    UINT count = drop ? DragQueryFileW(drop, UINT_MAX, NULL, 0) : 0;
+    if (!count || count > len) return false;
+    size_t pos = 0;
+    for (UINT i = 0; i < count; i++) {
+        wchar_t path[CLIP_PATH_CAP];
+        UINT n = DragQueryFileW(drop, i, NULL, 0);
+        if (!n || n >= ARRAYSIZE(path) || DragQueryFileW(drop, i, path, ARRAYSIZE(path)) != n) return false;
+        size_t start = pos;
+        while (pos < len && text[pos] != L'\r' && text[pos] != L'\n') pos++;
+        size_t end = pos;
+        if (end - start >= 2 && text[start] == L'"' && text[end - 1] == L'"') { start++; end--; }
+        const wchar_t *base = wcsrchr(path, L'\\');
+        const wchar_t *expected = end - start == n || !base ? path : base + 1;
+        if (end - start != wcslen(expected) ||
+            CompareStringOrdinal(text + start, (int)(end - start), expected, -1, TRUE) != CSTR_EQUAL) return false;
+        if (pos < len && text[pos] == L'\r') pos++;
+        if (pos < len && text[pos] == L'\n') pos++;
+    }
+    return pos == len;
+}
+
 static uint64_t clip_read_text(uint8_t *buf, uint64_t cap, ClipTextResult *status, bool *has_image) {
     if (status) *status = CLIP_TEXT_EMPTY;
     if (has_image) *has_image = false;
@@ -671,7 +696,7 @@ static uint64_t clip_read_text(uint8_t *buf, uint64_t cap, ClipTextResult *statu
         const wchar_t *w = (const wchar_t *)GlobalLock(h);
         if (w) {
             size_t wchars = clip_wcsnlen(w, (size_t)(bytes / sizeof(wchar_t)));
-            n = clip_utf8_from_utf16(w, wchars, buf, cap);
+            if (!has_image || !clip_is_file_list(w, wchars)) n = clip_utf8_from_utf16(w, wchars, buf, cap);
             GlobalUnlock(h);
         }
     }
