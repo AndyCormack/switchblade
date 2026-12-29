@@ -454,7 +454,7 @@ priv fn onb_emit_personalize(mut vs: LauncherViewState, st: LauncherState, clip:
     }
     let last_fin = onb_finish_rect(APP_ICON_COUNT - 1)
     dict_text(mut vs, last_fin.right() + 14.0, onb_feel_row_y(3) + 18.5, 160.0, clip, app_icon_summary_label(st.overrides.app_icon, st.overrides.app_icon_blood), size: TYPE_UI, ink: Ink.Faint)
-    if st.platform.is_macos() {
+    if cmd_support(SystemAction.ImportLauncher).supports(st.platform) {
         let ir = onb_import_rect()
         let hov = view_track_hover(mut vs, ir.inset(-4.0))
         let ink = if hov { Ink.Title } else { Ink.Faint }
@@ -531,7 +531,7 @@ priv fn ui_onboarding_elements(st: LauncherState, mut els: Vec<UiElement>) needs
                     els.push(UiElement { ref_id: "onboarding:finish:${app_icon_slug(i)}", role: UiRole.Tile, label: app_icon_label(app_icon_slug(i)), rect: onb_finish_rect(i), selected: app_icon_slug(i) == normalize_app_icon(st.overrides.app_icon) })
                 }
             }
-            if st.platform.is_macos() {
+            if cmd_support(SystemAction.ImportLauncher).supports(st.platform) {
                 els.push(UiElement { ref_id: "onboarding:import", role: UiRole.Button, label: "Import from Raycast or Alfred", rect: onb_import_rect() })
             }
         }

@@ -598,7 +598,8 @@ test "Windows onboarding uses the active summon shortcut and skips macOS permiss
         let els: Vec<UiElement> = []
         ui_onboarding_elements(st, mut els)
         let has_finish = for e in els { if e.ref_id == "onboarding:finish:vamp" { break true } } else { false }
-        assert has_finish
+        let has_import = for e in els { if e.ref_id == "onboarding:import" { break true } } else { false }
+        assert has_finish && has_import
     }
 }
 

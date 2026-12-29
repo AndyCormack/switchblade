@@ -237,8 +237,6 @@ static void test_host_and_stubs(void) {
     assert(switchblade_mac_ocr_worker(tmp, 0u, 0u) == 0u);
     assert(switchblade_mac_screenshots_search(1u, 1u, tmp, 0u) == 0u);
     assert(switchblade_mac_screenshots_read(1u, tmp, sizeof(tmp)) == 0u);
-    assert(switchblade_mac_pick_import(1u, tmp, sizeof(tmp)) == -1);
-    assert(switchblade_mac_import_review(1u, tmp, 0u, 0u, 0u, 0u) == 0u);
     assert(switchblade_mac_open_dialog_status(1u) == 0u);
     assert(switchblade_mac_open_dialog_use(1u, 1u, tmp, 0u) == 0u);
     assert(switchblade_mac_set_hotkey_recorder(1u, 1u) == 0u);

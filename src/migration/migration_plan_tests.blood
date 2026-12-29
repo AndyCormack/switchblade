@@ -1,5 +1,25 @@
 namespace switchblade
 
+test "Windows lists offer import and undo only for the last imported destination" {
+    let st = test_launcher(ViewMode.Snippets, true)
+    st.platform = Platform.Windows
+    st.catalog.last_import = ImportUndo { file: "snippets.tsv" }
+    let actions: Vec<RowAction> = []
+    import_actions(st, mut actions)
+    assert actions.len() == 2 && actions[0].kind is RowActionKind.ImportExport
+    assert actions[1].kind is RowActionKind.UndoImport
+
+    st.mode = ViewMode.Quicklinks
+    actions.clear()
+    import_actions(st, mut actions)
+    assert actions.len() == 1 && actions[0].kind is RowActionKind.ImportExport
+
+    st.platform = Platform.Linux
+    actions.clear()
+    import_actions(st, mut actions)
+    assert actions.len() == 0
+}
+
 test "Import appends without rewriting comments, rejects duplicate triggers and skips unsupported fields" {
     let items: Vec<MigrationItem> = [
         MigrationItem { kind: MigrationKind.Snippet, name: "Hello", keyword: ";hi", value: "A\tB\nC" },

@@ -1,6 +1,6 @@
 # Migrating from Raycast or Alfred
 
-On macOS, search for **Import from Raycast or Alfred** in Switchblade. Choose a single export:
+On macOS or Windows, search for **Import from Raycast or Alfred** in Switchblade. Choose a single export:
 
 - In Raycast, run **Export Snippets** or **Export Quicklinks** and select the resulting JSON file.
   Use separate exports for the two lists. The encrypted `.rayconfig` backup won't work.
@@ -16,9 +16,9 @@ a keyword. Automatic snippet expansion, if enabled, applies to eligible imported
 
 **Cancel** leaves your lists unchanged. **Import** appends the ready entries. To reverse the
 latest batch before quitting or importing another file, open **Snippets** or **Quicklinks** and
-choose **⌘K → Undo Last Import**. An intervening edit to that file blocks undo so you keep the edit.
+choose **Undo Last Import** from the actions menu (**Ctrl+K** on Windows, **⌘K** on macOS). An intervening edit to that file blocks undo so you keep the edit.
 
-You can also start from the ⌘K menu in either list. The rest of this guide covers manual and
+You can also start from the actions menu in either list. The rest of this guide covers manual and
 agent-assisted migration, including scripts, aliases and shortcuts.
 
 ## Templates

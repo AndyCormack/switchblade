@@ -2,7 +2,7 @@
 namespace switchblade
 
 priv fn import_actions(st: LauncherState, mut acts: Vec<RowAction>) {
-    if !st.platform.is_macos() || st.overlay.ql_editor.editing { return () }
+    if !cmd_support(SystemAction.ImportLauncher).supports(st.platform) || st.overlay.ql_editor.editing { return () }
     let snippets = st.mode is ViewMode.Snippets
     let label = if snippets { "Import Snippets…" } else { "Import Quicklinks…" }
     acts.push(act_make_kw(RowActionKind.ImportExport, ActionSpec { title: label.clone(), symbol: "square.and.arrow.down", shortcut: "", keywords: "raycast alfred espanso csv tsv plist textexpander json migrate" }))
@@ -15,7 +15,7 @@ priv fn import_actions(st: LauncherState, mut acts: Vec<RowAction>) {
 
 priv fn app_import(mut st: LauncherState, mut vs: LauncherViewState, host: HostHandle, undo: bool, now_ns: u64) needs { AppServices, std.sys.Fs, std.sys.Clock } {
     let any_kind = st.mode is ViewMode.Root | ViewMode.Settings | ViewMode.Onboarding
-    if !st.is_live() || !st.platform.is_macos() || st.home.len() == 0 ||
+    if !st.is_live() || !cmd_support(SystemAction.ImportLauncher).supports(st.platform) || st.home.len() == 0 ||
         (!any_kind && !(st.mode is ViewMode.Snippets | ViewMode.Quicklinks)) || st.overlay.ql_editor.editing || snip_editor_open(st) {
         return ()
     }
@@ -88,7 +88,7 @@ priv fn app_import(mut st: LauncherState, mut vs: LauncherViewState, host: HostH
         let noun = if snippets { if count == 1 { "snippet" } else { "snippets" } } else if count == 1 { "quicklink" } else { "quicklinks" }
         "Imported $count $noun"
     } else {
-        "Imported $count · ⌘K to undo"
+        "Imported $count · ${st.platform.mod_symbol()}K to undo"
     }
     app_set_toast(mut st, toast, std.sys.Clock.now())
 }

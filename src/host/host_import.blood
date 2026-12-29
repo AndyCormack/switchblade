@@ -1,4 +1,4 @@
-/// Native macOS file picker seam over `Shell` for Raycast JSON and Alfred snippet imports.
+/// Native macOS and Windows file picker seam over `Shell` for Raycast JSON and Alfred snippet imports.
 namespace switchblade
 
 /// Open a synchronous modal picker for one `.json` or `.alfredsnippets` file.

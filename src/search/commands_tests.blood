@@ -31,10 +31,13 @@ test "builtin commands include views and safe system actions with lowercase meta
     }
 }
 
-test "The Mac importer is searchable by launcher name" {
-    let cmds = builtin_commands_for(Platform.MacOS)
-    assert cmd_test_top_action(cmds, "import raycast") is .Some(SystemAction.ImportLauncher)
-    assert cmd_test_top_action(cmds, "alfred") is .Some(SystemAction.ImportLauncher)
+test "The importer is searchable by launcher name on macOS and Windows" {
+    for platform in [Platform.MacOS, Platform.Windows] {
+        let cmds = builtin_commands_for(platform)
+        assert cmd_test_top_action(cmds, "import raycast") is .Some(SystemAction.ImportLauncher)
+        assert cmd_test_top_action(cmds, "alfred") is .Some(SystemAction.ImportLauncher)
+        assert settings_visible_rows_for("raycast", platform) == [SettingRow.ImportLauncher]
+    }
     for cmd in builtin_commands_for(Platform.Linux) { assert !(cmd.action is SystemAction.ImportLauncher) }
 }
 

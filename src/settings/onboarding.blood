@@ -388,7 +388,7 @@ priv fn app_onboarding_click(mut st: LauncherState, mut vs: LauncherViewState, h
 /// A click on one of the `Set your feel` rows or the optional Raycast/Alfred import link.
 /// Returns true when a control handled the press.
 priv fn app_onboarding_personalize_click(mut st: LauncherState, mut vs: LauncherViewState, host: HostHandle, px: f32, py: f32, now_ns: u64) -> bool needs { AppServices, std.sys.Fs, std.sys.Clock } {
-    if st.platform.is_macos() && hit_test_onb_import(px, py) {
+    if cmd_support(SystemAction.ImportLauncher).supports(st.platform) && hit_test_onb_import(px, py) {
         if !st.is_live() {
             app_set_toast(mut st, "Import disabled in demo", now_ns)
         } else {

@@ -37,6 +37,10 @@ echo "=== host_win_test (http_win + host_win + stubs_win + apps_win + scripts_wi
   -lwinhttp -lws2_32 -lole32 -loleaut32 -lwindowscodecs -luuid -lshell32 -lshlwapi -luser32 -lgdi32 -ladvapi32 -liphlpapi -ldwmapi -lversion
 "$WORK/host_win_test.exe"
 
+echo "=== import_win_test ==="
+"$CC" "${CFLAGS[@]}" tests/import_win_test.c -o "$WORK/import_win_test.exe" -luser32 -lcomdlg32
+"$WORK/import_win_test.exe"
+
 echo "=== snippets_win_core_test ==="
 "$CC" "${CFLAGS[@]}" tests/snippets_win_core_test.c -o "$WORK/snippets_win_core_test.exe"
 "$WORK/snippets_win_core_test.exe"
