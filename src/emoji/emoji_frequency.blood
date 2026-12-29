@@ -1,7 +1,8 @@
 namespace switchblade
 
 priv fn app_refresh_emoji_pick(mut st: LauncherState, host: HostHandle, glyph: str) needs { Lookup, std.sys.Clock } {
-    if !st.visible || !(st.mode is ViewMode.Emoji) || std.text.trim(st.query).len() != 0 { return () }
+    // A successful paste hides the picker. A quick reopen resumes this same grid.
+    if !(st.mode is ViewMode.Emoji) || std.text.trim(st.query).len() != 0 { return () }
     if st.selected >= st.catalog.emoji_hits.len() { return () }
     let idx = st.catalog.emoji_hits[st.selected].emoji_idx
     if st.catalog.emojis[idx].category == EmojiCategory.Combos || st.catalog.emojis[idx].glyph != glyph { return () }

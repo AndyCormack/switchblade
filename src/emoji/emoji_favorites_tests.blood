@@ -279,6 +279,22 @@ test "Emoji frequency starts with one pick and counts outrank recency after relo
     }
 }
 
+test "An emoji pasted before hiding leads the resumed grid on a quick reopen" {
+    provide { std.sys.Host, AppTest } {
+        let host = HostHandle { raw: 0 }
+        let vs = LauncherViewState.new()
+        let st = ef_launcher(host)
+        st.selected = ef_find_hit(st, "🔥") ?? 0
+        UsageStore.record_launch(mut st.catalog.usage, emoji_usage_key("🔥"), "", now_epoch_s())
+        app_hide(mut st, host)
+        app_refresh_emoji_pick(mut st, host, "🔥")
+        assert !st.visible && emoji_sections(st).frequent == 1
+        app_summon(mut st, mut vs, host, 100)
+        assert st.visible && st.mode is ViewMode.Emoji
+        assert st.selected == 0 && ef_find_hit(st, "🔥") == Option<u64>.Some(0)
+    }
+}
+
 test "Legacy picks count once and only two rows of emoji outrank the full grid" {
     provide { std.sys.Host, AppTest } {
         let host = HostHandle { raw: 0 }
