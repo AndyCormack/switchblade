@@ -250,7 +250,7 @@ test "Windows Hotkeys switches chords without Spotlight and keeps the old bindin
         st.platform = Platform.Windows
         let host = HostHandle { raw: 0 }
         assert settings_effective_tab(SettingsSection.Hotkeys, st.platform) == SettingsSection.Hotkeys
-        assert settings_state_rows(st) == [SettingRow.SummonHotkey, SettingRow.CmdTabSwitcher, SettingRow.Hyperkey]
+        assert settings_state_rows(st) == [SettingRow.SummonHotkey, SettingRow.CmdTabSwitcher, SettingRow.Hyperkey, SettingRow.ArrowDelay, SettingRow.ArrowInterval]
         assert settings_snapshot(st).summon_hotkey == "Alt+Space"
         assert shortcut_text(st.platform, "⌘⇧V") == "Ctrl+Shift+V"
         assert shortcut_text(st.platform, "⌃⌥Space") == "Win+Alt+Space"

@@ -71,10 +71,13 @@ test "Holding Down into the first launcher row continues from compact search and
         assert st.panel.labs_root_expanded && st.selected == 0
         app_arrow_tick(mut st, mut vs, host, 110_000_000)
         assert st.selected == 1
-        st.live.widgets_cfg = WidgetConfig.from_slug_list("clipboard")
-        app_sync_live_widgets(mut st, 1000)
+        st.live.root_widgets = [ActiveWidget {
+            kind: WidgetKind.Timer, symbol: "timer", title: "Break", detail: "",
+            action_label: "Pause", action: WidgetAction.TimerToggle,
+        }]
         st.selected = 0
-        st.live.strip_sel = .Some(0)
+        app_dispatch_nav_key(mut st, mut vs, host, KEY_UP, 0, 150_000_000)
+        assert st.live.strip_sel == Option<u64>.Some(0)
         app_dispatch_nav_key(mut st, mut vs, host, KEY_DOWN, 0, 200_000_000)
         assert st.live.strip_sel is .None && st.selected == 0
         app_arrow_tick(mut st, mut vs, host, 310_000_000)
