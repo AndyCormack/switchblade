@@ -418,7 +418,9 @@ priv fn cli_exec_subcommand(sub_args: Vec<str>, home: str, sock: str) -> u8 need
         let lim: u32 = (if lim_s.len() > 0 { parse_u64(lim_s) ?? 50 } else { 50 }).to_u32()
         return cli_print_ctl(home, sock, ctl_req_json("logs.tail", CtlLogsArgs { limit: lim, clear: cli_has_flag(sub_args, 1, "--clear") }))
     }
-    if cmd == "quit" || cmd == "show" || cmd == "hide" { return cli_print_ctl(home, sock, ctl_op_req_json(cmd)) }
+    if cmd == "quit" || cmd == "quit-if-idle" || cmd == "show" || cmd == "hide" {
+        return cli_print_ctl(home, sock, ctl_op_req_json(cmd))
+    }
     if cmd == "active-tab" { return cli_print_ctl(home, sock, ctl_op_req_json("active_tab")) }
     if cmd == "pin" {
         let m = if sub_args.len() >= 2 { sub_args[1].clone() } else { "toggle" }

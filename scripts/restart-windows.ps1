@@ -1,0 +1,65 @@
+#requires -Version 7.3
+param(
+    [Parameter(Mandatory)][Diagnostics.Process]$Old,
+    [Parameter(Mandatory)][string]$Version
+)
+
+$ErrorActionPreference = 'Stop'
+$folder = Join-Path $HOME 'Dropbox\Windows\Programs\Switchblade'
+$cli = "$folder\switchblade.com"
+$exe = "$folder\switchblade.exe"
+$env:SWITCHBLADE_HOME = $null
+
+function Get-ReleaseStatus {
+    $reply = & $cli ctl status | ConvertFrom-Json
+    if ($reply.ok -and $reply.data.running -and $reply.data.channel -eq 'local' -and
+        !$reply.data.demo -and !$reply.data.headless) { return $reply.data }
+}
+
+$env:SWITCHBLADE_CONTROL_SOCK = $null
+# Keep the deploy lock until the old instance exits. Never force a quit.
+$waiting = $false
+$reply = $null
+while (!$Old.HasExited) {
+    $state = Get-ReleaseStatus
+    if (!$state -or $state.visible -isnot [bool]) { throw 'Cannot confirm the running release.' }
+    $copies = @(Get-Process -Name switchblade -ErrorAction SilentlyContinue)
+    if ($Old.HasExited -or $copies.Count -ne 1 -or $copies[0].Id -ne $Old.Id) { return }
+    if (!$state.visible) {
+        # The first portable release predates conditional quit.
+        $legacy = $state.version -eq '0.1.4-fork.3ea36a5f2'
+        if (!$legacy -or $state.mode -eq 'root') {
+            $op = if ($legacy) { 'quit' } else { 'quit-if-idle' }
+            $reply = & $cli ctl $op | ConvertFrom-Json
+            if (!$reply.ok -or $reply.data.quitting -isnot [bool]) { throw 'Conditional quit failed.' }
+            if ($reply.data.quitting) { break }
+        }
+    }
+    if (!$waiting) {
+        Write-Host 'Waiting for Switchblade to hide and finish its draft resume period.'
+        $waiting = $true
+    }
+    Start-Sleep -Seconds 2
+}
+if (!$reply.data.quitting) { return }
+if (!$Old.WaitForExit(10000)) { throw 'Switchblade did not quit cleanly.' }
+
+$start = [Diagnostics.ProcessStartInfo]::new($exe, '--background')
+$start.WorkingDirectory = $folder
+$start.UseShellExecute = $false
+$start.CreateNoWindow = $true
+$start.WindowStyle = 'Hidden'
+$paste = [Environment]::GetEnvironmentVariable('SWITCHBLADE_SNIPPET_PASTE', 'User')
+if ($paste) { $start.Environment['SWITCHBLADE_SNIPPET_PASTE'] = $paste }
+foreach ($name in @($start.Environment.Keys)) {
+    if ($name -like 'GIT_*') { $null = $start.Environment.Remove($name) }
+}
+$active = [Diagnostics.Process]::Start($start)
+for ($i = 0; $i -lt 20 -and !$active.HasExited; $i++) {
+    Start-Sleep -Milliseconds 500
+    if ((Get-ReleaseStatus).version -eq $Version -and !$active.HasExited) {
+        Write-Host "Restarted Switchblade $Version (PID $($active.Id))."
+        return
+    }
+}
+throw "Could not verify Switchblade $Version after restart."

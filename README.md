@@ -41,8 +41,10 @@ checked-out commit waits for the shared build queue, builds the pushed source
 and updates `~/Dropbox/Windows/Programs/Switchblade`. Fetches and commits alone
 do nothing. Reinstall the hook if `scripts/reference-transaction` changes.
 
-The portable release uses the local update channel. Restart a running copy
-to use the new build. The program folder contains binaries and licences,
+The portable release uses the local update channel. On the build PC, deployment
+restarts the running Dropbox copy in the background. The push waits while the
+panel is open or a hidden draft can still resume. A closed app stays closed.
+Other PCs pick up synced builds on their next launch. The program folder contains binaries and licences,
 icons and the deployed commit ID. Settings and snippets stay in your profile.
 
 The push has already succeeded when deployment starts. Check `.build/deploy.log`
@@ -50,6 +52,11 @@ and the installed `commit.txt` if deployment fails. Run `./build.ps1 -Deploy`
 to retry the pushed revision or `./build.ps1 -Release` to build HEAD locally.
 Both commands need the managed Blood compiler, Agents.Config job queue, Git
 for Windows and the Windows build tools below.
+
+Select a command and press Ctrl+Shift+H to record its global hotkey. Windows
+shortcuts such as Win+V can replace the system action while Switchblade runs.
+Remove the binding to return the shortcut to Windows. Win+L and Win+U stay
+with Windows.
 
 ## Build
 

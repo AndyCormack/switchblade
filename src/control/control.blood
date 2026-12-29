@@ -103,7 +103,7 @@ priv fn control_parse_op(op: str) -> ControlOp {
     match op {
         "status" | "state" => ControlOp.Status, "inspect" | "tree" => ControlOp.Inspect,
         "screenshot" => ControlOp.Screenshot, "logs.tail" | "logs" => ControlOp.LogsTail,
-        "quit" => ControlOp.Quit, "show" => ControlOp.Show, "hide" => ControlOp.Hide,
+        "quit" | "quit-if-idle" => ControlOp.Quit, "show" => ControlOp.Show, "hide" => ControlOp.Hide,
         "pin" => ControlOp.Pin, "reload_shaders" | "reload-shaders" => ControlOp.ReloadShaders,
         "reload" => ControlOp.Reload, "dev.set" => ControlOp.DevSet, "mode" => ControlOp.Mode,
         "toast" => ControlOp.Toast, "active_tab" => ControlOp.ActiveTab, "search" => ControlOp.Search,
@@ -455,6 +455,12 @@ priv fn ctl_dispatch_live(
             ctl_ok_json(out)
         }
         ControlOp.Quit => {
+            if op_str == "quit-if-idle" {
+                let resume = summon_resume_mode(st.mode, st.panel.reset_to_root_on_show, st.panel.last_hidden_ns, now_ns)
+                if st.visible || !(resume is ViewMode.Root) {
+                    return ctl_ok_json("{\"quitting\":false}")
+                }
+            }
             st.should_quit = true
             ctl_ok_json("{\"quitting\":true}")
         }

@@ -1,6 +1,22 @@
 /// Unit tests for Switchblade's local control protocol and stdio MCP JSON-RPC 2.0 layer.
 namespace switchblade
 
+test "quit-if-idle protects visible panels and resumable snippet drafts" {
+    provide { std.sys.Host, std.os.Libc, AppTest } {
+        let st = test_launcher(ViewMode.Snippets, true)
+        let vs = LauncherViewState.new()
+        let req = ctl_op_req_json("quit-if-idle")
+        let host = HostHandle { raw: 0 }
+        st.visible = true
+        assert ctl_response_is_ok(ctl_dispatch_live(mut st, mut vs, host, req, 1)) && !st.should_quit
+        st.visible = false
+        st.panel.reset_to_root_on_show = false
+        st.panel.last_hidden_ns = 10
+        assert ctl_response_is_ok(ctl_dispatch_live(mut st, mut vs, host, req, 20)) && !st.should_quit
+        assert ctl_response_is_ok(ctl_dispatch_live(mut st, mut vs, host, req, 61_000_000_010)) && st.should_quit
+    }
+}
+
 test "ViewMode.parse, ctl_parse_mode, parse_mode_arg, and ctl_mode_name unify CLI and control aliases" {
     assert ViewMode.parse("quicklinks") is .Some(ViewMode.Quicklinks)
     assert ctl_parse_mode("ql") is .Some(ViewMode.Quicklinks)

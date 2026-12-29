@@ -124,7 +124,7 @@ $source = Join-Path $work "source-$([guid]::NewGuid())"
 $output = Join-Path $work "release-$([guid]::NewGuid())"
 $backup = Join-Path $work "previous-$([guid]::NewGuid())"
 $saved = @{}
-foreach ($key in 'SWITCHBLADE_VERSION','SWITCHBLADE_BUILD_CHANNEL','SWITCHBLADE_BLOOD','SWITCHBLADE_HOME',
+foreach ($key in 'SWITCHBLADE_VERSION','SWITCHBLADE_BUILD_CHANNEL','SWITCHBLADE_BLOOD','SWITCHBLADE_HOME','SWITCHBLADE_CONTROL_SOCK',
                  'BLOOD_TOOLCHAIN','BLOOD_CACHE_DIR','BLOOD_DB','BLOOD_STD_STORE') {
     $saved[$key] = [Environment]::GetEnvironmentVariable($key)
 }
@@ -159,10 +159,16 @@ try {
     $null = [IO.Directory]::CreateDirectory($output)
     Build-PortableRelease $source $output
     if ($Deploy) {
+        foreach ($key in $saved.Keys) { [Environment]::SetEnvironmentVariable($key, $saved[$key]) }
+        $instances = @(Get-Process -Name switchblade -ErrorAction SilentlyContinue)
+        $running = $instances.Count -eq 1 -and $instances[0].Path -eq "$target\switchblade.exe"
         Publish-PortableRelease $output $backup
         Remove-BuildFolder $output
+        Write-Host "Deployed $version to $target."
+        if ($running -and (Test-Path -LiteralPath "$backup\switchblade.exe")) {
+            & "$source\scripts\restart-windows.ps1" -Old $instances[0] -Version $version
+        }
         Remove-BuildFolder $backup
-        Write-Host "Deployed $version to $target. Restart any running copy to pick it up."
     } else {
         Write-Host "Release ready in $output"
     }
