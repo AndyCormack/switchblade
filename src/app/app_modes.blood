@@ -322,6 +322,7 @@ priv fn app_exec_emoji_action(mut st: LauncherState, host: HostHandle, action: R
                 save_usage_store(st.home, st.catalog.usage)
                 host_haptic(host, HapticKind.Alignment)
                 app_paste_back_text(mut st, host, glyph, "$glyph $name", true, now_ns)
+                if st.visible && st.overlay.card is PanelCard.None { st.overlay.emoji_wave = emoji_pick_wave(st, now_ns) }
                 app_refresh_emoji_pick(mut st, host, glyph)
             }
             _ => ()

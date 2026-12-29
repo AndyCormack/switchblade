@@ -271,6 +271,7 @@ test "Emoji frequency starts with one pick and counts outrank recency after relo
         for i in 0..4 {
             let (row, col) = emoji_tile_row_col(i, groups)
             let tile = emoji_tile_rect(lv, 0.0, row, col)
+            assert app_hit_mode_row(st, tile.x + 8.0, tile.y + 8.0) == Option<u64>.Some(i)
             assert hit_test_emoji_tile_sectioned(tile.x + 8.0, tile.y + 8.0, 0.0, n, false, groups) == Option<u64>.Some(i)
         }
         app_set_query_plain(mut st, "rocket")
@@ -316,20 +317,58 @@ test "Legacy picks count once and only two rows of emoji outrank the full grid" 
     }
 }
 
+test "The emoji lens uses physical neighbours and only a committed pick emits a wave" {
+    provide { std.sys.Host, AppTest } {
+        let st = ef_launcher(HostHandle { raw: 0 })
+        let host = HostHandle { raw: 0 }
+        let vs = LauncherViewState.new()
+        let lv = emoji_viewport_for(st)
+        let center = emoji_tile_rect(lv, 0.0, 0, 7)
+        let near = emoji_tile_rect(lv, 0.0, 1, 7)
+        let wrap = emoji_tile_rect(lv, 0.0, 1, 0)
+        assert emoji_lens(center, center) == 1.0
+        assert emoji_lens(near, center) > 0.4 && emoji_lens(near, center) < 0.6
+        assert emoji_lens(wrap, center) == 0.0
+        app_set_hover(mut st, mut vs, .Some(7))
+        app_handle_key(mut st, mut vs, host, KEY_RIGHT, 0, 100)
+        assert st.overlay.emoji_wave.started_ns == 0 && vs.hover_row is .None
+        st.selected = ef_find_hit(st, "✅") ?? 0
+        app_exec_emoji_action(mut st, host, RowActionKind.CopyName, 200)
+        assert st.overlay.emoji_wave.started_ns == 0
+        app_exec_emoji_action(mut st, host, RowActionKind.CopyEmoji, 1_000_000_000)
+        let wave = st.overlay.emoji_wave
+        assert wave.started_ns == 1_000_000_000 && wave.light.g > wave.light.r
+        let next = wave.origin.offset(EMOJI_TILE_W + EMOJI_GAP, 0.0)
+        assert emoji_wave_strength(wave, wave.origin, 0.02) > 0.0 && emoji_wave_strength(wave, next, 0.02) == 0.0
+        assert emoji_wave_strength(wave, next, 0.15) > emoji_wave_strength(wave, wave.origin, 0.15)
+        emoji_motion_frame(mut vs, true, 1.08)
+        assert emoji_wave_age(mut vs, wave) > 0.0 && vs.any_active
+        vs.any_active = false
+        emoji_motion_frame(mut vs, true, 1.37)
+        assert emoji_wave_age(mut vs, wave) < 0.0 && !vs.any_active
+        app_hide(mut st, host)
+        assert st.overlay.emoji_wave.started_ns == 0
+        st.visible = true
+        st.panel.reduced_motion = true
+        app_exec_emoji_action(mut st, host, RowActionKind.CopyEmoji, 2_000_000_000)
+        assert st.overlay.emoji_wave.started_ns == 0
+    }
+}
+
 test "Emoji highlights reverse without blocking motion and snap for reduced motion" {
     let vs = LauncherViewState.new()
     emoji_motion_frame(mut vs, true, 1.0)
-    assert emoji_tile_lift(mut vs, 0, 9, true) == 0.0
+    assert emoji_tile_lift(mut vs, 0, 9, 1.0) == 0.0
     emoji_motion_frame(mut vs, true, 1.025)
-    let halfway = emoji_tile_lift(mut vs, 0, 9, true)
+    let halfway = emoji_tile_lift(mut vs, 0, 9, 1.0)
     assert halfway > 0.0 && halfway < 1.0
-    assert emoji_tile_lift(mut vs, 0, 9, false) == halfway
+    assert emoji_tile_lift(mut vs, 0, 9, 0.0) == halfway
     assert emoji_row_arrival(mut vs, 0) > emoji_row_arrival(mut vs, 2)
     vs.frame_snap = true
     vs.any_active = false
     emoji_motion_frame(mut vs, true, 1.03)
-    assert emoji_tile_lift(mut vs, 0, 9, false) == 0.0
-    assert emoji_tile_lift(mut vs, 1, 5, true) == 1.0
+    assert emoji_tile_lift(mut vs, 0, 9, 0.0) == 0.0
+    assert emoji_tile_lift(mut vs, 1, 5, 1.0) == 1.0
     assert emoji_row_arrival(mut vs, 4) == 1.0 && !vs.any_active
 }
 

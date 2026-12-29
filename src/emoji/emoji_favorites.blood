@@ -344,19 +344,6 @@ priv fn step_emoji_index_sectioned(cur: u64, count: u64, groups: EmojiSections, 
     }
 }
 
-/// Hover check for a drawn Emoji tile. When sectioned, tracks the viewport-clipped tile rect
-/// directly so hover matches the shifted sectioned layout.
-priv fn emoji_tile_is_hovered(mut vs: LauncherViewState, tile: ui.Rect, lv: ListViewport, idx: u64, is_sel: bool, actions_open: bool, sectioned: bool) -> bool {
-    if !sectioned {
-        return view_is_hovered(vs, RowHoverCheck { row: idx, selected: is_sel, actions_open })
-    }
-    if is_sel || actions_open { return false }
-    let y0 = std.num.max(tile.y, lv.top)
-    let y1 = std.num.min(tile.y + tile.h, lv.top + lv.h)
-    if y1 <= y0 { return false }
-    view_track_hover(mut vs, ui.Rect { x: tile.x, y: y0, w: tile.w, h: y1 - y0 })
-}
-
 /// Persist `next` to `emoji-favorites.tsv` in live mode (in-memory only in demo/headless runs).
 priv fn app_commit_emoji_favorites(mut st: LauncherState, move next: EmojiFavoriteStore) -> bool needs { Store, std.sys.Fs } {
     if st.is_live() {

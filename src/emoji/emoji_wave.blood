@@ -1,0 +1,33 @@
+namespace switchblade
+
+@derive(Copy)
+pub struct EmojiWave {
+    pub started_ns: u64 = 0
+    pub origin: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    pub light: ui.Color = ui.Color.clear()
+}
+
+/// Capture the artwork's position so navigation can't redirect a ripple in flight.
+priv fn emoji_pick_wave(st: LauncherState, now_ns: u64) -> EmojiWave {
+    if !st.visible || !(st.mode is ViewMode.Emoji) || st.panel.reduced_motion || st.selected >= st.catalog.emoji_hits.len() { return EmojiWave {} }
+    let (row, col) = emoji_tile_row_col(st.selected, emoji_sections(st))
+    let origin = emoji_tile_rect(emoji_viewport_for(st), st.scroll_y, row, col)
+    let light = emoji_light(st.catalog.emojis[st.catalog.emoji_hits[st.selected].emoji_idx])
+    EmojiWave { started_ns: now_ns, origin, light }
+}
+
+priv fn emoji_wave_age(mut vs: LauncherViewState, wave: EmojiWave) -> f32 {
+    if vs.frame_snap || wave.started_ns == 0 { return -1.0 }
+    let elapsed = vs.emoji_motion.time - wave.started_ns.to_f64() / 1_000_000_000.0
+    if elapsed < 0.0 || elapsed >= 0.36 { return -1.0 }
+    vs.any_active = true
+    elapsed.to_f32()
+}
+
+priv fn emoji_wave_strength(wave: EmojiWave, tile: ui.Rect, age: f32) -> f32 {
+    if age < 0.0 { return 0.0 }
+    let d = emoji_tile_distance(tile, wave.origin)
+    let t = clamp_unit((age - 0.032 * d) / 0.16)
+    let pulse = 4.0 * t * (1.0 - t)
+    pulse * pulse * clamp_unit(1.0 - d / 6.0)
+}

@@ -137,8 +137,10 @@ priv fn app_append_emoji_draft(mut st: LauncherState, host: HostHandle, now_ns: 
     }
     if glyph.len() == 0 { return () }
     let was_active = st.overlay.combo_draft.active
+    let wave = emoji_pick_wave(st, now_ns)
     match EmojiDraftState.append(mut st.overlay.combo_draft, glyph) {
         EmojiDraftAdd.Added => {
+            st.overlay.emoji_wave = wave
             app_clear_toast(mut st)
             if st.query.len() > 0 {
                 app_set_query_plain(mut st, "")

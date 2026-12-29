@@ -24,6 +24,7 @@ priv fn app_copy_emoji_pick(mut st: LauncherState, host: HostHandle, glyph: str,
     }
     UsageStore.record_launch(mut st.catalog.usage, emoji_usage_key(glyph), st.query, now_epoch_s())
     save_usage_store(st.home, st.catalog.usage)
+    st.overlay.emoji_wave = emoji_pick_wave(st, now_ns)
     app_refresh_emoji_pick(mut st, host, glyph)
     app_set_toast(mut st, "Copied $glyph", now_ns)
     host_haptic(host, HapticKind.Alignment)

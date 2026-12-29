@@ -161,7 +161,7 @@ priv fn render_emoji_view(
     query_sel_all: bool,
     selected: u64,
     scroll_y: f32,
-    glass: GlassConfig,
+    wave: EmojiWave,
     actions: ActionsMenuState,
     toast: str,
     draft: EmojiDraftState,
@@ -202,6 +202,12 @@ priv fn render_emoji_view(
         let lv = emoji_list_viewport_sectioned(cnt, drafting, groups)
         let grid_clip = lv.clip(scroll_y, 0.0, PANEL_W)
         view_emit_list_sections(mut vs, lv, scroll_y, grid_clip)
+        let hovered = vs.hover_row ?? selected
+        let focus = if !actions.open && hovered < cnt { hovered } else { std.num.min(selected, cnt - 1) }
+        let (fr, fc) = emoji_tile_row_col(focus, groups)
+        let origin = emoji_tile_rect(lv, scroll_y, fr, fc)
+        let light = emoji_light(catalog[hits[focus].emoji_idx])
+        let age = emoji_wave_age(mut vs, wave)
         let base_fade = vs.fade
         for row: u64 in lv.first_row(scroll_y)..lv.end_row(scroll_y) {
             let arrival = emoji_row_arrival(mut vs, row - lv.first_row(scroll_y))
@@ -210,17 +216,19 @@ priv fn render_emoji_view(
                 let idx = emoji_tile_at(row, col, cnt, groups) ?? break ()
                 let is_sel = idx == selected
                 let tile = emoji_tile_rect(lv, scroll_y, row, col)
-                let hovered = emoji_tile_is_hovered(mut vs, tile, lv, idx, is_sel, actions.open, groups.frequent + groups.favorites > 0)
-                let lift = emoji_tile_lift(mut vs, idx, hits[idx].emoji_idx, is_sel || hovered)
-                view_emoji_tile(mut vs, tile, grid_clip, glass, is_sel, lift, idx < groups.frequent)
+                let lift = emoji_tile_lift(mut vs, idx, hits[idx].emoji_idx, emoji_lens(tile, origin))
+                let pulse = emoji_wave_strength(wave, tile, age)
+                let tint = if pulse > 0.0 { wave.light } else { light }
+                view_emoji_tile(mut vs, tile, grid_clip, is_sel, lift, idx < groups.frequent, tint, pulse)
                 let em = catalog[hits[idx].emoji_idx]
-                let art = tile.offset(0.0, 5.0 * (1.0 - arrival) - 3.0 * lift)
-                let glyph_rect = art.offset((EMOJI_TILE_W - 50.0) * 0.5, 8.0).with_w(50.0).with_h(50.0)
+                let art = tile.offset(0.0, 5.0 * (1.0 - arrival) - 2.0 * lift - 4.0 * pulse)
+                let size = 50.0 + 11.0 * lift
+                let glyph_rect = art.inset_xy((EMOJI_TILE_W - size) * 0.5, (EMOJI_TILE_H - size) * 0.5)
                 if em.category == EmojiCategory.Combos {
-                    let run_r = art.inset_xy(6.0, 10.0)
-                    view_emit_emoji_run(mut vs, run_r, grid_clip, em.glyph, emoji_run_pt(emoji_clusters(em.glyph).len(), run_r.w, 36.0), ICON_EMOJI)
+                    let run_r = art.inset_xy(6.0 - 4.0 * lift, 10.0 - 3.0 * lift)
+                    view_emit_emoji_run(mut vs, run_r, grid_clip, em.glyph, emoji_run_pt(emoji_clusters(em.glyph).len(), run_r.w, 36.0 + 5.0 * lift), ICON_EMOJI)
                 } else if emoji_category_is_monochrome(em.category) {
-                    view_ink_text(mut vs, glyph_rect, grid_clip, em.glyph, 24.0, 0, 1, if is_sel { Ink.Title } else { Ink.Text }, if is_sel { State.Selected } else { State.Rest })
+                    view_ink_text(mut vs, glyph_rect, grid_clip, em.glyph, 24.0 + 6.0 * lift, 0, 1, if is_sel { Ink.Title } else { Ink.Text }, if is_sel { State.Selected } else { State.Rest })
                 } else {
                     view_emit_icon(mut vs, glyph_rect, grid_clip, em.glyph, ICON_EMOJI, 0, 40.0, IconTint.Native)
                 }

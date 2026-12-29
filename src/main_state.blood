@@ -83,6 +83,7 @@ pub struct OverlayState {
     pub combo_ed: EmojiComboEditorState = EmojiComboEditorState {}
     /// Active combo-building draft strip over the Emoji grid; cleared on hide or leaving Emoji mode.
     pub combo_draft: EmojiDraftState = EmojiDraftState {}
+    pub emoji_wave: EmojiWave = EmojiWave {}
     /// Shared editor over Snippets and Clipboard.
     pub snip_ed: SnippetEditorState = SnippetEditorState {}
     /// Named `{argument ...}` form over Root, Snippets, or Quicklinks.

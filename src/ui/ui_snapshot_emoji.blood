@@ -57,13 +57,7 @@ priv fn ui_emit_emoji(
     let lv = emoji_list_viewport_sectioned(total, drafting, groups)
     let (start_idx, _) = emoji_row_bounds(lv.first_row(st.scroll_y), total, groups)
     let end_idx = std.num.min(total, start_idx + 64)
-    let hover_row: Option<u64> = if groups.frequent + groups.favorites > 0 && vs.ptr_in && !st.overlay.actions.open {
-        hit_test_emoji_tile_sectioned(vs.ptr_x, vs.ptr_y, st.scroll_y, total, drafting, groups)
-    } else if groups.frequent + groups.favorites > 0 {
-        Option<u64>.None
-    } else {
-        vs.hover_row
-    }
+    let hover_row: Option<u64> = if st.overlay.actions.open { .None } else { vs.hover_row }
     for idx: u64 in start_idx..end_idx {
         ui_emit_emoji_tile(st, lv, groups, crisp_vp, idx, hover_row, mut els)
     }

@@ -24,14 +24,14 @@ priv fn emoji_motion_frame(mut vs: LauncherViewState, open: bool, now: f64) {
 }
 
 /// Animate the artwork inside fixed hit targets. Each visible cell can reverse mid-lift.
-priv fn emoji_tile_lift(mut vs: LauncherViewState, idx: u64, glyph: u64, active: bool) -> f32 {
+priv fn emoji_tile_lift(mut vs: LauncherViewState, idx: u64, glyph: u64, goal: f32) -> f32 {
     let i = idx % 64
     let slot = vs.emoji_motion.tiles[i]
     if slot.index != idx || slot.glyph != glyph {
         slot = EmojiTileMotion { index: idx, glyph }
     }
     let now = vs.emoji_motion.time
-    let p = slot.lift.drive(if active { 1.0 } else { 0.0 }, now, vs.frame_snap || now <= 0.0)
+    let p = slot.lift.drive(goal, now, vs.frame_snap || now <= 0.0)
     if p != slot.lift.target { vs.any_active = true }
     vs.emoji_motion.tiles[i] = slot
     p
@@ -46,19 +46,59 @@ priv fn emoji_row_arrival(mut vs: LauncherViewState, row: u64) -> f32 {
     1.0 - left * left * left
 }
 
-priv fn view_emoji_tile(mut vs: LauncherViewState, tile: ui.Rect, clip: ui.Rect, glass: GlassConfig, selected: bool, lift: f32, frequent: bool) {
-    let wash: f32 = if frequent { 0.073 } else { 0.042 }
-    let base = vs.th.ink_color(Ink.Title, State.Rest, wash + 0.052 * lift)
-    let rim = vs.th.ink_color(Ink.Title, State.Rest, 0.024 + 0.09 * lift)
-    if selected {
-        view_emit_selection_surface(mut vs, glass, tile, RADIUS_INNER, clip)
-        let focus = vs.th.ink_color(Ink.AccentSoft, State.Selected, 0.88)
-        view_box(mut vs, tile, clip, RADIUS_INNER, 1.65, vs.th.ink_color(Ink.Accent, State.Rest, 0.14), focus)
-    } else {
-        view_box(mut vs, tile, clip, RADIUS_INNER, RULE_W, base, rim)
+/// Match the dominant hue of familiar glyphs, falling back to their family.
+priv fn emoji_light(e: EmojiEntry) -> ui.Color {
+    let name = e.name_lower
+    if name.contains("green") || name.contains("check mark") || name.contains("leaf") || name.contains("tree") || name.contains("frog") || name.contains("seedling") || name.contains("clover") {
+        return color_from_srgb_u8(62, 232, 147, 1.0)
     }
-    if lift > 0.0 {
-        let shadow = tile.inset_xy(EMOJI_TILE_W * 0.35, 0.0).offset(0.0, EMOJI_TILE_H - 10.0).with_h(3.0)
-        view_fill(mut vs, shadow, clip, 1.5, vs.th.ink_color(Ink.AccentSoft, State.Selected, 0.45 * lift))
+    if name.contains("blue") || name.contains("water") || name.contains("wave") || name.contains("snow") || name.contains("cold") || name.contains("tear") || name.contains("crying") {
+        return color_from_srgb_u8(61, 181, 255, 1.0)
+    }
+    if name.contains("purple") || name.contains("horns") || name.contains("devil") || name.contains("grape") {
+        return color_from_srgb_u8(174, 110, 255, 1.0)
+    }
+    if name.contains("red") || name.contains("angry") || name.contains("fire") || name.contains("rocket") || name.contains("gift") || name.contains("present") {
+        return color_from_srgb_u8(255, 79, 58, 1.0)
+    }
+    if name.contains("pink") || name.contains("heart") || name.contains("blossom") || name.contains("kiss") {
+        return color_from_srgb_u8(255, 79, 146, 1.0)
+    }
+    if name.contains("yellow") || name.contains("orange") || name.contains("sun") || name.contains("star") {
+        return color_from_srgb_u8(255, 178, 44, 1.0)
+    }
+    match e.category {
+        EmojiCategory.Smileys | EmojiCategory.Gestures => color_from_srgb_u8(255, 171, 43, 1.0)
+        EmojiCategory.Hearts => color_from_srgb_u8(255, 77, 136, 1.0)
+        EmojiCategory.Nature => color_from_srgb_u8(98, 223, 154, 1.0)
+        EmojiCategory.Food => color_from_srgb_u8(255, 131, 61, 1.0)
+        EmojiCategory.Travel | EmojiCategory.Objects => color_from_srgb_u8(80, 185, 255, 1.0)
+        EmojiCategory.Symbols | EmojiCategory.Unicode | EmojiCategory.Combos => color_from_srgb_u8(177, 146, 255, 1.0)
+    }
+}
+
+priv fn emoji_tile_distance(tile: ui.Rect, origin: ui.Rect) -> f32 {
+    let dx = (tile.x - origin.x) / (EMOJI_TILE_W + EMOJI_GAP)
+    let dy = (tile.y - origin.y) / (EMOJI_TILE_H + EMOJI_GAP)
+    (dx * dx + dy * dy).sqrt()
+}
+
+priv fn emoji_lens(tile: ui.Rect, origin: ui.Rect) -> f32 {
+    let k = clamp_unit(1.0 - emoji_tile_distance(tile, origin) / 1.95)
+    k * k * (3.0 - 2.0 * k)
+}
+
+priv fn view_emoji_tile(mut vs: LauncherViewState, tile: ui.Rect, clip: ui.Rect, selected: bool, lift: f32, frequent: bool, light: ui.Color, pulse: f32) {
+    let wash: f32 = if frequent { 0.036 } else { 0.018 }
+    let base = vs.th.ink_color(Ink.Title, State.Rest, wash)
+    let rim = vs.th.ink_color(Ink.Title, State.Rest, if selected { 0.72 } else { 0.018 })
+    view_box(mut vs, tile, clip, RADIUS_INNER, if selected { 1.5 } else { RULE_W }, base, rim)
+    let glow = lift * lift
+    if glow + pulse > 0.002 {
+        let faint = ui.Color { a: glow * 0.046 + pulse * 0.05, ..light }
+        let bright = ui.Color { a: glow * 0.32 + pulse * 0.18, ..light }
+        view_gradient(mut vs, tile, clip, LAYER_BASE, RADIUS_INNER, faint, bright, true, 0.0, 0.0)
+        let edge = ui.Color { a: glow * 0.60 + pulse * 0.22, ..light }
+        view_box(mut vs, tile, clip, RADIUS_INNER, 1.5, ui.Color.clear(), edge)
     }
 }

@@ -218,6 +218,7 @@ test "⌥↵ appends without dismissing, normal ↵ pastes, ⌫ undoes whole ZWJ
             // ⌥↵ appends the ZWJ tile without dismissing and clears search ready for the next.
             app_handle_key(mut st, mut vs, host, KEY_RETURN, MOD_ALT, 110)
             assert emoji_draft_active(st) && st.visible && st.query == ""
+            assert st.overlay.emoji_wave.started_ns == 110 && st.overlay.emoji_wave.origin.y == LIST_TOP
             assert st.overlay.combo_draft.items.len() == 1 && EmojiDraftState.glyphs(st.overlay.combo_draft) == "👨‍🚀"
 
             // ⌫ edits a non-empty query first, then removes the whole ZWJ glyph once the query is empty.
@@ -242,7 +243,9 @@ test "⌥↵ appends without dismissing, normal ↵ pastes, ⌫ undoes whole ZWJ
             let full_snap = ed_snap(mut vs, st)
             assert ui_warnings_json(full_snap.audit_warnings) == "[]"
             assert ed_find(full_snap, "emoji:footer_add") is .None && ed_find(full_snap, "emoji:footer_save") is .Some
+            assert st.overlay.emoji_wave.started_ns == 250
             app_handle_key(mut st, mut vs, host, KEY_RETURN, 0, 300)
+            assert st.overlay.emoji_wave.started_ns == 250
             assert st.overlay.combo_draft.items.len() == EMOJI_COMBO_MAX_GLYPHS && st.overlay.toast == "Combo holds up to 6 emoji"
 
             // ⌘K while drafting offers Save Combo… and Cancel Combo.

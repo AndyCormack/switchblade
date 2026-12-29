@@ -237,6 +237,7 @@ priv fn app_refresh_results(mut st: LauncherState, mut vs: LauncherViewState, ho
 
 priv fn app_enter_mode(mut st: LauncherState, mut vs: LauncherViewState, host: HostHandle, next_mode: ViewMode) needs { AppServices, std.sys.Clock } {
     if app_gif_lab_blocks(mut st, next_mode) { return () }
+    st.overlay.emoji_wave = EmojiWave {}
     if st.mode is ViewMode.Translate { app_tr_leave(mut st, host) }
     if st.mode is ViewMode.Plugin && !(next_mode is ViewMode.Plugin) {
         app_plugin_suspend(mut st, host, std.sys.Clock.now())
@@ -354,6 +355,7 @@ priv fn app_enter_mode(mut st: LauncherState, mut vs: LauncherViewState, host: H
 }
 
 priv fn app_hide(mut st: LauncherState, host: HostHandle) needs { AppServices, std.sys.Clock } {
+    st.overlay.emoji_wave = EmojiWave {}
     app_clear_root_back(mut st)
     if st.catalog.quitting.next_ns > 0 || !(st.overlay.feedback.phase is ToastPhase.Plain) { app_clear_toast(mut st) }
     st.live.ai.awaiting = .None
