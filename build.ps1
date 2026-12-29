@@ -25,7 +25,8 @@ function Build-PortableRelease($source, $output) {
     $bash = Join-Path $env:ProgramFiles 'Git\bin\bash.exe'
     $blood = (Get-Content -Raw "$HOME\.agents\skill-library\blood-tools.json" | ConvertFrom-Json).blood
     git archive --format=tar "--output=$source.tar" $Commit
-    tar.exe -xf "$source.tar" -C $source
+    # Git's tar interprets the drive letter as a remote host inside hooks.
+    & "$env:SystemRoot\System32\tar.exe" -xf "$source.tar" -C $source
     $pin = Select-String -Path "$source\scripts\toolchain.sh" -Pattern '^BLOOD_TAG="([^"]+)"'
     $compiler = $pin.Matches[0].Groups[1].Value
     if (!((& $blood --version) -like "blood $compiler *")) { throw "Expected Blood $compiler" }
