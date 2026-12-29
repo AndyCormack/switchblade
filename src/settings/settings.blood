@@ -4,9 +4,9 @@
 namespace switchblade
 
 @derive(Eq, Copy)
-pub enum SettingRow { LoginItem, MenuBarIcon, DockIcon, MeetingNotifications, SnippetsAutoExpand, DefaultCurrency, WindowGaps, ScreenShare, ImportLauncher, FilesInSearch, ClipInSearch, LabsHideRowTypes, LabsInlineGhost, Applications, Aliases, FallbackCommands, Appearance, Glass, Accent, UiScale, LabsFocusedSearch, Widgets, AppIcon, SummonHotkey, CmdTabSwitcher, Hyperkey, ClipboardHistory, ClipEnterAction, LinkPreviews, ClipRetention, ClipMaxItems, ClipMaxBytes, ClipIgnoredApps, ClipIgnoredPatterns, ClipIgnoreSecrets, ExtensionsFolder, AiCommandsModel, OpenCodeUrl, OpenCodePassword, OpenCodeCliHint, Accessibility, Camera, Calendar, Contacts, AutoUpdates, CheckUpdates, SendFeedback, LabsExpandMotion, GlassKnobs, LabsGifMode }
+pub enum SettingRow { LoginItem, MenuBarIcon, DockIcon, MeetingNotifications, SnippetsAutoExpand, DefaultCurrency, WindowGaps, ScreenShare, ImportLauncher, FilesInSearch, ClipInSearch, LabsHideRowTypes, LabsInlineGhost, Applications, Aliases, FallbackCommands, Appearance, Glass, Accent, UiScale, LabsFocusedSearch, Widgets, AppIcon, SummonHotkey, CmdTabSwitcher, Hyperkey, ArrowDelay, ArrowInterval, ClipboardHistory, ClipEnterAction, LinkPreviews, ClipRetention, ClipMaxItems, ClipMaxBytes, ClipIgnoredApps, ClipIgnoredPatterns, ClipIgnoreSecrets, ExtensionsFolder, AiCommandsModel, OpenCodeUrl, OpenCodePassword, OpenCodeCliHint, Accessibility, Camera, Calendar, Contacts, AutoUpdates, CheckUpdates, SendFeedback, LabsExpandMotion, GlassKnobs, LabsGifMode }
 
-priv const SETTING_ROW_COUNT: u64 = 50
+priv const SETTING_ROW_COUNT: u64 = 52
 
 pub struct SettingMeta {
     pub row: SettingRow
@@ -43,6 +43,8 @@ pub fn SettingRow.meta(r: SettingRow) -> SettingMeta {
         .Aliases => SettingMeta { row: SettingRow.Aliases, support: PlatformSupport.All, slug: "aliases", title: "Aliases", symbol: "tag", section: SettingsSection.Search, keywords: "aliases alias nickname abbreviation short name keyword search root", linux_keywords: "", cycles: false }
         .FallbackCommands => SettingMeta { row: SettingRow.FallbackCommands, support: PlatformSupport.All, slug: "fallback_commands", title: "Fallback Commands", symbol: "arrow.turn.down.right", section: SettingsSection.Search, keywords: "fallback fallbacks no results nothing matches search web google github ask ai quicklinks order", linux_keywords: "", cycles: false }
         .ImportLauncher => SettingMeta { row: SettingRow.ImportLauncher, support: PlatformSupport.MacAndWindows, slug: "import_launcher", title: "Import from Raycast or Alfred", symbol: "square.and.arrow.down", section: SettingsSection.General, keywords: "import migrate raycast alfred snippets quicklinks json alfredsnippets general", linux_keywords: "", cycles: false }
+        .ArrowDelay => SettingMeta { row: SettingRow.ArrowDelay, support: PlatformSupport.WindowsOnly, slug: "arrow_delay", title: "Arrow Key Delay", symbol: "clock", section: SettingsSection.Hotkeys, keywords: "initial arrow repeat keyboard held hold navigation speed ms hotkeys", linux_keywords: "", cycles: true }
+        .ArrowInterval => SettingMeta { row: SettingRow.ArrowInterval, support: PlatformSupport.WindowsOnly, slug: "arrow_interval", title: "Arrow Repeat Interval", symbol: "keyboard", section: SettingsSection.Hotkeys, keywords: "key rate keyboard held hold navigation speed ms hotkeys", linux_keywords: "", cycles: true }
         .SummonHotkey => SettingMeta { row: SettingRow.SummonHotkey, support: PlatformSupport.MacAndWindows, slug: "summon_hotkey", title: "Summon Hotkey", symbol: "command.square", section: SettingsSection.Hotkeys, keywords: "shortcut keybind spotlight cmd command option alt ctrl control space custom record toggle hotkeys", linux_keywords: "", cycles: false }
         .ClipboardHistory => SettingMeta { row: SettingRow.ClipboardHistory, support: PlatformSupport.All, slug: "clipboard_history", title: "Clipboard History", symbol: "doc.on.clipboard", section: SettingsSection.Clipboard, keywords: "clipboard record recording pause paste history", linux_keywords: "", cycles: false }
         .ClipRetention => SettingMeta { row: SettingRow.ClipRetention, support: PlatformSupport.All, slug: "clip_retention", title: "Retention", symbol: "clock.arrow.circlepath", section: SettingsSection.Clipboard, keywords: "clipboard keep clips for retention expiry expire prune age days history", linux_keywords: "", cycles: true }
@@ -84,13 +86,14 @@ pub fn SettingRow.from_ix(i: u64) -> SettingRow {
         12 => .LabsInlineGhost, 13 => .Applications, 14 => .Aliases, 15 => .FallbackCommands
         16 => .Appearance, 17 => .Glass, 18 => .Accent, 19 => .UiScale
         20 => .LabsFocusedSearch, 21 => .Widgets, 22 => .AppIcon, 23 => .SummonHotkey
-        24 => .CmdTabSwitcher, 25 => .Hyperkey, 26 => .ClipboardHistory, 27 => .ClipEnterAction
-        28 => .LinkPreviews, 29 => .ClipRetention, 30 => .ClipMaxItems, 31 => .ClipMaxBytes
-        32 => .ClipIgnoredApps, 33 => .ClipIgnoredPatterns, 34 => .ClipIgnoreSecrets, 35 => .ExtensionsFolder
-        36 => .AiCommandsModel, 37 => .OpenCodeUrl, 38 => .OpenCodePassword, 39 => .OpenCodeCliHint
-        40 => .Accessibility, 41 => .Camera, 42 => .Calendar, 43 => .Contacts
-        44 => .AutoUpdates, 45 => .CheckUpdates, 46 => .SendFeedback, 47 => .LabsExpandMotion
-        48 => .GlassKnobs, _ => .LabsGifMode
+        24 => .CmdTabSwitcher, 25 => .Hyperkey, 26 => .ArrowDelay, 27 => .ArrowInterval
+        28 => .ClipboardHistory, 29 => .ClipEnterAction
+        30 => .LinkPreviews, 31 => .ClipRetention, 32 => .ClipMaxItems, 33 => .ClipMaxBytes
+        34 => .ClipIgnoredApps, 35 => .ClipIgnoredPatterns, 36 => .ClipIgnoreSecrets, 37 => .ExtensionsFolder
+        38 => .AiCommandsModel, 39 => .OpenCodeUrl, 40 => .OpenCodePassword, 41 => .OpenCodeCliHint
+        42 => .Accessibility, 43 => .Camera, 44 => .Calendar, 45 => .Contacts
+        46 => .AutoUpdates, 47 => .CheckUpdates, 48 => .SendFeedback, 49 => .LabsExpandMotion
+        50 => .GlassKnobs, _ => .LabsGifMode
     }
 }
 
@@ -310,6 +313,8 @@ pub struct SettingsSnapshot {
     pub meeting_notifications: bool = false
     pub cmd_tab_switcher: bool = false
     pub hyperkey: str = "Off"
+    pub arrow_delay: str = ""
+    pub arrow_interval: str = ""
     pub window_gaps: str = "0 pt"
     pub hidden_apps_n: u64 = 0
     pub aliases_n: u64 = 0
@@ -398,6 +403,8 @@ priv fn settings_snapshot(st: LauncherState) -> SettingsSnapshot {
         meeting_notifications: st.overrides.meeting_notifications_on(st.platform),
         cmd_tab_switcher: st.overrides.cmd_tab_switcher,
         hyperkey: hyperkey_settings_summary(st),
+        arrow_delay: "${st.overrides.arrow_delay_ms} ms",
+        arrow_interval: "${st.overrides.arrow_interval_ms} ms",
         window_gaps: if st.platform.is_windows() { "${st.overrides.window_gaps_pt} px" } else { win_gaps_label(st.overrides.window_gaps_pt) },
         hidden_apps_n: settings_hidden_apps(st),
         aliases_n: st.overrides.aliases.len(),
@@ -654,6 +661,16 @@ priv fn app_settings_step(mut st: LauncherState, host: HostHandle, forward: bool
         app_settings_step_appearance(mut st, host, forward, now_ns)
     } else if row == SettingRow.Accent {
         app_settings_set_accent(mut st, host, accent_step(st.overrides.accent, forward))
+    } else if row == SettingRow.ArrowDelay || row == SettingRow.ArrowInterval {
+        if row == SettingRow.ArrowDelay {
+            st.overrides.arrow_delay_ms = arrow_step_ms(ARROW_DELAYS, st.overrides.arrow_delay_ms, forward)
+        } else {
+            st.overrides.arrow_interval_ms = arrow_step_ms(ARROW_INTERVALS, st.overrides.arrow_interval_ms, forward)
+        }
+        save_override_store(st.home, st.overrides)
+        host_haptic(host, HapticKind.Alignment)
+        app_clear_toast(mut st)
+        st.dirty = true
     } else if row == SettingRow.UiScale {
         app_step_ui_scale(mut st, host, forward, now_ns)
     } else if row == SettingRow.LabsFocusedSearch {
@@ -676,7 +693,7 @@ priv fn app_settings_step(mut st: LauncherState, host: HostHandle, forward: bool
 priv fn app_settings_activate(mut st: LauncherState, mut vs: LauncherViewState, host: HostHandle, now_ns: u64) needs { AppServices, std.sys.Fs, std.sys.Clock } {
     if app_settings_hotkey_activate(mut st, host) || app_settings_ext_activate(mut st, host, now_ns) { return () }
     match settings_selected_row(st) ?? return () {
-        SettingRow.Appearance | SettingRow.Accent | SettingRow.UiScale | SettingRow.LabsFocusedSearch | SettingRow.Glass | SettingRow.LabsExpandMotion | SettingRow.WindowGaps => app_settings_step(mut st, host, true, now_ns)
+        SettingRow.Appearance | SettingRow.Accent | SettingRow.UiScale | SettingRow.LabsFocusedSearch | SettingRow.Glass | SettingRow.LabsExpandMotion | SettingRow.WindowGaps | SettingRow.ArrowDelay | SettingRow.ArrowInterval => app_settings_step(mut st, host, true, now_ns)
         SettingRow.AppIcon => app_enter_mode_from_settings(mut st, mut vs, host, ViewMode.AppIcon, SettingRow.AppIcon)
         SettingRow.Widgets => app_enter_mode_from_settings(mut st, mut vs, host, ViewMode.Widgets, SettingRow.Widgets)
         SettingRow.GlassKnobs => if st.platform.is_windows() { app_settings_step_backdrop(mut st, host, true, now_ns) } else { st.panel.knobs_open = host_toggle_knobs(host, 2); st.dirty = true }

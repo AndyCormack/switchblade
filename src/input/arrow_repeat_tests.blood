@@ -1,6 +1,6 @@
 namespace switchblade
 
-test "Windows arrow hold starts early, stops on release and hands off once to native repeats" {
+test "Windows arrow holds keep the local cadence across native repeats until release or blur" {
     provide { std.sys.Host, AppTest } {
         let host = HostHandle { raw: 0 }
         let vs = LauncherViewState.new()
@@ -26,14 +26,30 @@ test "Windows arrow hold starts early, stops on release and hands off once to na
         assert st.selected == 4
         let repeat = ui.HostEvent { mods: MOD_REPEAT, ..press }
         app_dispatch_event(mut st, mut vs, host, repeat, 350_000_000)
-        assert st.selected == 4 && st.panel.arrow.next_ns == 0
+        assert st.selected == 4 && st.panel.arrow.next_ns == 380_000_000
         app_dispatch_event(mut st, mut vs, host, repeat, 385_000_000)
-        assert st.selected == 5 && st.panel.arrow.next_ns == 0
+        assert st.selected == 4
+        app_arrow_tick(mut st, mut vs, host, 385_000_000)
+        assert st.selected == 5 && st.panel.arrow.next_ns == 415_000_000
         app_dispatch_event(mut st, mut vs, host, ui.HostEvent { a: KEY_DOWN.to_i32(), ..press }, 450_000_000)
         app_dispatch_event(mut st, mut vs, host, release, 470_000_000)
         app_arrow_tick(mut st, mut vs, host, 560_000_000)
         assert st.selected == 5 + 2 * EMOJI_COLS
-        app_dispatch_event(mut st, mut vs, host, ui.HostEvent { kind: 12, ..press }, 570_000_000)
+        let down = ui.HostEvent { a: KEY_DOWN.to_i32(), ..repeat }
+        for i: u64 in 0..60 {
+            let t = 595_000_000 + i * 35_000_000
+            app_dispatch_event(mut st, mut vs, host, down, t - 1)
+            app_arrow_tick(mut st, mut vs, host, t - 1)
+            assert st.selected == 5 + (2 + i) * EMOJI_COLS
+            app_arrow_tick(mut st, mut vs, host, t)
+            app_dispatch_event(mut st, mut vs, host, down, t + 1)
+            assert st.selected == 5 + (3 + i) * EMOJI_COLS
+        }
+        app_dispatch_event(mut st, mut vs, host, ui.HostEvent { kind: 18, ..down }, 2_690_000_000)
+        app_arrow_tick(mut st, mut vs, host, 2_700_000_000)
+        assert st.panel.arrow.next_ns == 0 && st.selected == 5 + 62 * EMOJI_COLS
+        app_dispatch_event(mut st, mut vs, host, press, 2_800_000_000)
+        app_dispatch_event(mut st, mut vs, host, ui.HostEvent { kind: 12, ..press }, 2_810_000_000)
         assert st.panel.arrow.next_ns == 0
     }
 }
@@ -63,6 +79,44 @@ test "Arrow acceleration leaves text, modified arrows and other platforms alone"
         assert st.panel.arrow.next_ns > 0
         let row = st.selected
         app_arrow_tick(mut st, mut vs, host, 2_000_000_000)
-        assert st.selected == row && st.panel.arrow.next_ns == 0
+        assert st.selected == row + EMOJI_COLS && st.panel.arrow.next_ns == 2_035_000_000
+    }
+}
+
+test "Windows Hotkeys settings persist both arrow timings and apply on the next hold" {
+    provide { std.sys.Host, AppTest } {
+        let host = HostHandle { raw: 0 }
+        let vs = LauncherViewState.new()
+        let st = test_launcher(ViewMode.Settings, true)
+        st.visible = true
+        st.platform = Platform.Windows
+        st.panel.settings.tab = SettingsSection.Hotkeys
+        let rows = settings_state_rows(st)
+        for i: u64 in 0..rows.len() {
+            if rows[i] == SettingRow.ArrowDelay {
+                st.selected = i
+                app_handle_key(mut st, mut vs, host, KEY_RIGHT, 0, 1)
+            } else if rows[i] == SettingRow.ArrowInterval {
+                st.selected = i
+                app_handle_key(mut st, mut vs, host, KEY_LEFT, 0, 2)
+            }
+        }
+        let snap = settings_snapshot(st)
+        assert snap.arrow_delay == "150 ms" && snap.arrow_interval == "30 ms"
+        let fresh = test_launcher(ViewMode.Emoji, true)
+        fresh.visible = true
+        fresh.platform = Platform.Windows
+        fresh.overrides = OverrideStore.decode_tsv(OverrideStore.encode_tsv(st.overrides))
+        fresh.catalog.emojis = builtin_emojis()
+        app_rebuild_emoji_rows(mut fresh, host, 1764590400)
+        app_dispatch_nav_key(mut fresh, mut vs, host, KEY_RIGHT, 0, 0)
+        app_arrow_tick(mut fresh, mut vs, host, 149_000_000)
+        assert fresh.selected == 1
+        app_arrow_tick(mut fresh, mut vs, host, 150_000_000)
+        assert fresh.selected == 2
+        app_arrow_tick(mut fresh, mut vs, host, 180_000_000)
+        assert fresh.selected == 3
+        let bad = OverrideStore.decode_tsv("ARD\tinvalid\nARI\t0\n")
+        assert bad.arrow_delay_ms == 110 && bad.arrow_interval_ms == 35
     }
 }

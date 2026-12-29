@@ -133,6 +133,8 @@ pub struct OverrideStore {
     pub hyperkey: HyperkeyConfig = HyperkeyConfig {}
     /// Window Gaps preset (0 / 4 / 8 / 12 / 16 / 24 pt) for window management tiling.
     pub window_gaps_pt: u64 = 0
+    pub arrow_delay_ms: u64 = ARROW_DELAY_DEFAULT_MS
+    pub arrow_interval_ms: u64 = ARROW_INTERVAL_DEFAULT_MS
     /// Keep the panel out of screen shares and recordings (`NSWindowSharingNone`).
     pub screen_share_private: bool = false
     /// Download and install signed release updates automatically when idle.

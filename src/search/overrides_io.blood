@@ -169,6 +169,8 @@ pub fn OverrideStore.encode_tsv(o: OverrideStore) -> str {
     ov_put_flag(mut buf, "CT", o.cmd_tab_switcher, o.cmd_tab_switcher_set, false)
     if !o.hyperkey.is_default() { buf.push_str("HK\t${o.hyperkey.encode()}\n") }
     if o.window_gaps_pt > 0 { buf.push_str("WG\t${o.window_gaps_pt}\n") }
+    if o.arrow_delay_ms != ARROW_DELAY_DEFAULT_MS { buf.push_str("ARD\t${o.arrow_delay_ms}\n") }
+    if o.arrow_interval_ms != ARROW_INTERVAL_DEFAULT_MS { buf.push_str("ARI\t${o.arrow_interval_ms}\n") }
     if o.screen_share_private { buf.push_str("S\t1\n") }
     ov_put_flag(mut buf, "U", o.auto_updates, o.auto_updates_set, true)
     ov_put_flag(mut buf, "V", o.clip_enabled, o.clip_enabled_set, true)
@@ -260,6 +262,8 @@ pub fn OverrideStore.decode_tsv(raw: str) -> OverrideStore {
                 o.opencode_url = if u == OPENCODE_DEFAULT_URL { "" } else { u }
             }
             "WG" => o.window_gaps_pt = std.num.min(std.num.parse_u64(c1) ?? 0, WIN_GAP_MAX_PT)
+            "ARD" => o.arrow_delay_ms = arrow_read_ms(ARROW_DELAYS, c1, ARROW_DELAY_DEFAULT_MS)
+            "ARI" => o.arrow_interval_ms = arrow_read_ms(ARROW_INTERVALS, c1, ARROW_INTERVAL_DEFAULT_MS)
             "AM" => if ai_model_valid(ov_field(c1, escaped)) { o.ai_model = std.text.trim(ov_field(c1, escaped)) }
             "S" => o.screen_share_private = c1 == "1"
             "DC" => o.default_currency = currency_from_code(ov_field(c1, escaped))

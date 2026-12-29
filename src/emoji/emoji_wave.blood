@@ -19,7 +19,7 @@ priv fn emoji_pick_wave(st: LauncherState, now_ns: u64) -> EmojiWave {
 priv fn emoji_wave_age(mut vs: LauncherViewState, wave: EmojiWave) -> f32 {
     if vs.frame_snap || wave.started_ns == 0 { return -1.0 }
     let elapsed = vs.emoji_motion.time - wave.started_ns.to_f64() / 1_000_000_000.0
-    if elapsed < 0.0 || elapsed >= 0.36 { return -1.0 }
+    if elapsed < 0.0 || elapsed >= 0.572 { return -1.0 }
     vs.any_active = true
     elapsed.to_f32()
 }
@@ -27,7 +27,7 @@ priv fn emoji_wave_age(mut vs: LauncherViewState, wave: EmojiWave) -> f32 {
 priv fn emoji_wave_strength(wave: EmojiWave, tile: ui.Rect, age: f32) -> f32 {
     if age < 0.0 { return 0.0 }
     let d = emoji_tile_distance(tile, wave.origin)
-    let t = clamp_unit((age - 0.032 * d) / 0.16)
+    let t = clamp_unit((age - 0.052 * d) / 0.26)
     let pulse = 4.0 * t * (1.0 - t)
     pulse * pulse * clamp_unit(1.0 - d / 6.0)
 }

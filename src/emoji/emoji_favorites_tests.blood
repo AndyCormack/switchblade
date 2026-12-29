@@ -340,11 +340,14 @@ test "The emoji lens uses physical neighbours and only a committed pick emits a 
         assert wave.started_ns == 1_000_000_000 && wave.light.g > wave.light.r
         let next = wave.origin.offset(EMOJI_TILE_W + EMOJI_GAP, 0.0)
         assert emoji_wave_strength(wave, wave.origin, 0.02) > 0.0 && emoji_wave_strength(wave, next, 0.02) == 0.0
-        assert emoji_wave_strength(wave, next, 0.15) > emoji_wave_strength(wave, wave.origin, 0.15)
+        assert emoji_wave_strength(wave, next, 0.24) > emoji_wave_strength(wave, wave.origin, 0.24)
         emoji_motion_frame(mut vs, true, 1.08)
         assert emoji_wave_age(mut vs, wave) > 0.0 && vs.any_active
         vs.any_active = false
         emoji_motion_frame(mut vs, true, 1.37)
+        assert emoji_wave_age(mut vs, wave) > 0.0 && vs.any_active
+        vs.any_active = false
+        emoji_motion_frame(mut vs, true, 1.58)
         assert emoji_wave_age(mut vs, wave) < 0.0 && !vs.any_active
         app_hide(mut st, host)
         assert st.overlay.emoji_wave.started_ns == 0

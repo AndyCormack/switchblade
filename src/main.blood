@@ -263,7 +263,7 @@ priv fn app_dispatch_event(mut st: LauncherState, mut vs: LauncherViewState, hos
     let was_actions = st.overlay.actions.open
     let was_card_none = st.overlay.card is PanelCard.None
     let kind = host_event_kind(ev)
-    if st.panel.arrow.next_ns != 0 && arrow_repeat_cancel(mut st.panel.arrow, ev, kind, latest_t) { return () }
+    if st.panel.arrow.next_ns != 0 && arrow_repeat_event(mut st.panel.arrow, ev, kind) { return () }
     if st.rt.stale_actions_in_batch && (kind is HostEventKind.Key | HostEventKind.Text |
         HostEventKind.Down | HostEventKind.Scroll | HostEventKind.Move) { return () }
     if kind is HostEventKind.Down | HostEventKind.Blur | HostEventKind.Key | HostEventKind.Text {
