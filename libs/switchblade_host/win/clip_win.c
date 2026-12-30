@@ -1542,7 +1542,7 @@ static bool clip_decode_image(const uint8_t *data, size_t len, ClipDecoded *out)
     UINT h = 0u;
     bool ok = false;
     if (SUCCEEDED(fr.frame->lpVtbl->GetSize(fr.frame, &w, &h)) && w > 0u && h > 0u &&
-        w <= 16384u && h <= 16384u && (uint64_t)w * h * 4 <= CLIP_DIB_CAP) {
+        w <= 16384u && h <= 16384u) {
         bool png_in = (len >= sizeof(kClipPngSig) && memcmp(data, kClipPngSig, sizeof(kClipPngSig)) == 0);
         if (png_in) {
             out->png = (uint8_t *)malloc(len);
@@ -1551,11 +1551,20 @@ static bool clip_decode_image(const uint8_t *data, size_t len, ClipDecoded *out)
                 out->png_len = len;
             }
         }
-        if (!out->png) {
+        if (!out->png && (uint64_t)w * h * 4u <= CLIP_DIB_CAP) {
             if (!clip_wic_encode_png(wic.factory, (IWICBitmapSource *)fr.frame, &out->png, &out->png_len, NULL)) out->png = NULL;
         }
         if (out->png) {
-            if (clip_wic_to_bgra(wic.factory, (IWICBitmapSource *)fr.frame, &out->bgra, &out->w, &out->h)) ok = true;
+            uint64_t dib_total = (uint64_t)sizeof(BITMAPV4HEADER) + (uint64_t)w * 4u * (uint64_t)h;
+            if (dib_total > CLIP_DIB_CAP) {
+                // Keep the 96 MiB uncompressed CF_DIB cap while still allowing PNG-only copy-back
+                // for recorded large or tall images (such as scrolling screenshots).
+                out->w = (uint32_t)w;
+                out->h = (uint32_t)h;
+                ok = true;
+            } else if (clip_wic_to_bgra(wic.factory, (IWICBitmapSource *)fr.frame, &out->bgra, &out->w, &out->h)) {
+                ok = true;
+            }
         }
     }
     if (!ok) clip_decoded_free(out);
@@ -1781,12 +1790,12 @@ uint64_t switchblade_mac_write_clipboard_image(uint64_t host, const uint8_t *p, 
     if (!decoded) return 0u;
 
     size_t dib_len = 0u;
-    uint8_t *dib = clip_bgra_to_dib(img.bgra, img.w, img.h, &dib_len);
+    uint8_t *dib = img.bgra ? clip_bgra_to_dib(img.bgra, img.w, img.h, &dib_len) : NULL;
     bool ok = false;
-    if (dib) {
+    if (dib || !img.bgra) {
         ok = clip_write_image_to_clipboard(clip_owner_hwnd(host), dib, dib_len, img.png, img.png_len);
-        free(dib);
     }
+    free(dib);
     if (ok) {
         uint64_t hash = clip_fnv1a_bytes(img.png, img.png_len);
         uint64_t seq = GetClipboardSequenceNumber();

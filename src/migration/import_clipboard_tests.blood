@@ -42,10 +42,9 @@ test "rc_normalize_image_path accepts safe absolute paths and file URLs only" {
 }
 
 test "import_clipboard_plan merges pinned text, PNG image, and newer link idempotently" {
-    provide { std.sys.Host, std.os.Libc } {
-        let tmp = std.os.temp_dir("/tmp", "sb_rc_clip")?
-        defer { let _ = (try std.os.remove_all(tmp)).is_ok() }
-        let map_png = "$tmp/map.png"
+    // Keep the POSIX paths required by the Raycast parser independent of the host temp directory.
+    provide { std.sys.MemFs } {
+        let map_png = "/map.png"
         let png_bytes = rcc_t_png_header(320, 200)
         std.sys.Fs.write(map_png, png_bytes)?
 
@@ -88,29 +87,25 @@ test "import_clipboard_plan merges pinned text, PNG image, and newer link idempo
         assert ClipboardHistory.filter_by(p2.after, "", ClipFilter.Pinned).len() == 1
 
         // Missing image file: "2 ready, 1 image unavailable", path never imported as text.
-        let missing_raw = std.text.replace(raw, map_png, "$tmp/missing.png")
+        let missing_raw = std.text.replace(raw, map_png, "/missing.png")
         let mb = import_rayconfig_decode_json(missing_raw)
         let pm = import_clipboard_plan(mb.clips, ClipboardHistory.new(), now_s)
         assert pm.ready == 2 && pm.unavailable_images == 1 && pm.after.items.len() == 2
         assert pm.review.contains("1 image unavailable")
-        assert clip_find_text(pm.after.items, "$tmp/missing.png") is .None
+        assert clip_find_text(pm.after.items, "/missing.png") is .None
     }
 }
 
 test "import_clipboard_plan preserves pins, rejects unsafe/unsupported entries, and warns on limits" {
-    provide { std.sys.Host, std.os.Libc } {
-        let tmp = std.os.temp_dir("/tmp", "sb_rc_clip_edge")?
-        defer { let _ = (try std.os.remove_all(tmp)).is_ok() }
-        let real_png = "$tmp/ok.png"
+    provide { std.sys.MemFs } {
+        let real_png = "/ok.png"
         std.sys.Fs.write(real_png, rcc_t_png_header(16, 16))?
-        let big_png = "$tmp/big.png"
+        let big_png = "/big.png"
         std.sys.Fs.write(big_png, rcc_t_png_header(8193, 16))?
-        let fake_png = "$tmp/fake.png"
+        let fake_png = "/fake.png"
         std.sys.write_text(fake_png, "not really a png header at all")?
-        let link_png = "$tmp/link.png"
-        if !std.os.windows() {
-            std.sys.Fs.symlink(real_png, link_png)?
-        }
+        let link_png = "/link.png"
+        std.sys.Fs.symlink(real_png, link_png)?
 
         // Strict boolean pinned, file-list skip, non-PNG skip, oversized PNG, symlink PNG, missing ts.
         let entries_s = std.text.join([

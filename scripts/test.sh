@@ -9,6 +9,16 @@ if [ ! -x "$BLOOD" ]; then
   exit 1
 fi
 ensure_std_store
+
+# The native UI tests invoke clang by name, including when LLVM isn't on the Windows PATH.
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*)
+    if ! command -v clang >/dev/null 2>&1 && [ -x "/c/Program Files/LLVM/bin/clang.exe" ]; then
+      export PATH="/c/Program Files/LLVM/bin:$PATH"
+    fi
+    ;;
+esac
+
 DB="${BLOOD_DB:-$ROOT/.blood/store}"
 
 START_MS="$(($(date +%s) * 1000))"

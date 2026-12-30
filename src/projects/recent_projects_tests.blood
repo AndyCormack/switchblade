@@ -120,9 +120,8 @@ test "project_parse_jetbrains_xml expands USER_HOME, unescapes entities, sorts b
 }
 
 test "projects_refresh_from_env skips uninstalled editors and missing folders, respects XDG, caches, and isolates demo/headless" {
-    provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("sb-proj-test-")?
-        let home = tmp.path().clone()
+    provide { std.sys.MemFs } {
+        let home = "/home/demo"
         let xdg = "${home}/xdg"
         let existing_a = "${home}/code/acme-web"
         let existing_b = "${home}/code/go-svc"
@@ -196,8 +195,6 @@ test "projects_refresh_from_env skips uninstalled editors and missing folders, r
         st_headless.catalog.cat = CatalogIndex { apps: [proj_test_app("Visual Studio Code", "/usr/share/applications/code.desktop", "")] }
         assert !app_projects_refresh(mut st_headless)
         assert !st_headless.live.projects.checked && st_headless.live.projects.items.len() == 0
-
-        tmp.close()?
     }
 }
 

@@ -124,11 +124,9 @@ test "ssh_parse_config_text parses metadata, skips wildcards/unsafe aliases, and
 }
 
 test "ssh_hosts_refresh_from_home follows Include globs, blocks cycles/traversal/escapes/depth, and caches" {
-    provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("sb-ssh-test-")?
-        let base = tmp.path().clone()
-        let home = "${base}/home"
-        let outside = "${base}/outside"
+    provide { std.sys.MemFs } {
+        let home = "/home/demo"
+        let outside = "/home/outside"
         let ssh_dir = "${home}/.ssh"
         let conf_d = "${ssh_dir}/config.d"
         let extra = "${home}/.extra"
@@ -137,7 +135,9 @@ test "ssh_hosts_refresh_from_home follows Include globs, blocks cycles/traversal
         assert (try std.sys.Fs.make_dir_all(outside)).is_ok()
 
         assert (try std.sys.write_text("${outside}/secret.conf", "Host escaped-host\n")).is_ok()
-        assert (try std.sys.Fs.symlink("${outside}/secret.conf", "${ssh_dir}/escape-link.conf")).is_ok()
+        std.sys.Fs.symlink("${outside}/secret.conf", "${ssh_dir}/escape-link.conf")?
+        assert std.sys.Fs.resolve("${ssh_dir}/escape-link.conf")? == "${outside}/secret.conf"
+
         assert (try std.sys.write_text("${extra}/vm.conf", "Host local-vm\n  HostName vm.example.com\n")).is_ok()
         assert (try std.sys.write_text("${conf_d}/20-b.conf", "Host b-host\n")).is_ok()
         assert (try std.sys.write_text("${conf_d}/10-a.conf", "Host a-host\n")).is_ok()
@@ -192,8 +192,6 @@ test "ssh_hosts_refresh_from_home follows Include globs, blocks cycles/traversal
         st_headless.rt.user_home = home.clone()
         assert !app_ssh_hosts_refresh(mut st_headless)
         assert !st_headless.live.ssh_hosts.checked && st_headless.live.ssh_hosts.items.len() == 0
-
-        tmp.close()?
     }
 }
 

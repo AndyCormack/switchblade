@@ -105,13 +105,9 @@ test "typing browser tabs or browser tab selects the command instead of filterin
 // --- #969: pasting an absolute path inside the home folder ---
 
 test "full path of an indexed file inside home matches on macOS and Linux (#969)" {
-    provide { std.sys.Host } {
-        let home = idxt_fixture_root("abs-home-969")
-        let ext = idxt_fixture_root("abs-ext-969")
-        defer {
-            let _ = std.sys.Fs.remove_tree(home) ?? ()
-            let _ = std.sys.Fs.remove_tree(ext) ?? ()
-        }
+    provide { std.sys.MemFs } {
+        let home = "/home/demo"
+        let ext = "/mnt/external"
         let doc = "$home/Documents/roadmap.md"
         let spaced = "$home/My Docs/plan.md"
         let outside = "$ext/budget.md"

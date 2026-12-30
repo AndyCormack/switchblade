@@ -388,7 +388,7 @@ priv fn app_enter_mode(mut st: LauncherState, mut vs: LauncherViewState, host: H
         ViewMode.SystemMonitor => app_sysmon_refresh(mut st, host, std.sys.Clock.now())
         ViewMode.Translate => app_tr_on_enter(mut st, host, std.sys.Clock.now())
         ViewMode.Scratchpad => app_scratchpad_on_enter(mut st, std.sys.Clock.now())
-        ViewMode.Storage => app_storage_enter(mut st, host)
+        ViewMode.Storage => app_storage_enter(mut st, mut vs, host)
         ViewMode.Uninstall | ViewMode.Speedtest | ViewMode.Root | ViewMode.Clipboard | ViewMode.Emoji | ViewMode.Quicklinks => ()
         ViewMode.Gif => app_gif_on_enter(mut st)
         ViewMode.Plugin => if !st.is_live() && st.live.plugin.slug.len() == 0 && (st.live.plugin.view is .None) {
@@ -433,11 +433,8 @@ priv fn app_hide(mut st: LauncherState, host: HostHandle) needs { AppServices, s
     app_plugin_hooks_on_hide(mut st, host, std.sys.Clock.now())
     app_plugin_root_on_hide(mut st, host)
     app_gif_leave(mut st, host)
-    // A completed map can resume when the user returns from Finder.
-    if st.mode is ViewMode.Storage && st.storage.request != 0 && !st.storage.cleanup.moving {
-        app_storage_leave(mut st, host)
-        st.mode = ViewMode.Root
-    }
+    // Keep an in-flight Storage scan running while hidden; clear any deferred TCC blur flag.
+    st.storage.awaiting_focus = false
     st.panel.last_hidden_ns = std.sys.Clock.now()
     if st.mode is ViewMode.Camera {
         if st.uses_camera_host() { host_camera_stop(host) }
@@ -646,8 +643,7 @@ priv fn app_run_system_action(mut st: LauncherState, mut vs: LauncherViewState, 
             if txt.len() > 0 { app_copy_to_clipboard(mut st, host, txt, "Copied '$txt'", now_ns) } else { app_set_toast(mut st, "Nothing playing", now_ns) }
         }
         SystemAction.CopyLatestDownload => {
-            let uhome = st_user_home(st)
-            let dl_dir = if st.platform.is_windows() { win_downloads_dir(uhome, st.rt.win_env) } else if uhome.len() > 0 { "${trim_trailing_slash(uhome)}/Downloads" } else { "" }
+            let dl_dir = resolve_downloads_dir(st.platform, st_user_home(st), st.rt)
             match latest_download_in_dir(dl_dir) {
                 .None => app_set_toast(mut st, "No files in Downloads", now_ns)
                 .Some((full_path, name)) => {
@@ -661,8 +657,7 @@ priv fn app_run_system_action(mut st: LauncherState, mut vs: LauncherViewState, 
             }
         }
         SystemAction.OpenLatestDownload => {
-            let uhome = st_user_home(st)
-            let dl_dir = if st.platform.is_windows() { win_downloads_dir(uhome, st.rt.win_env) } else if uhome.len() > 0 { "${trim_trailing_slash(uhome)}/Downloads" } else { "" }
+            let dl_dir = resolve_downloads_dir(st.platform, st_user_home(st), st.rt)
             match latest_download_in_dir(dl_dir) {
                 .None => app_set_toast(mut st, "No files in Downloads", now_ns)
                 .Some((full_path, name)) => {
