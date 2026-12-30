@@ -1,0 +1,81 @@
+namespace switchblade
+
+priv fn clip_cluster_floor(s: str, limit: u64) -> u64 {
+    let i: u64 = 0
+    while i < s.len() && i < limit {
+        let end = emoji_cluster_end(s, i)
+        if end > limit { break () }
+        i = end
+    }
+    i
+}
+
+/// BMP emoji with default emoji presentation. Other symbols need an explicit VS16.
+priv const CLIP_DEFAULT_EMOJI: str = "⌚⌛⏩⏪⏫⏬⏰⏳◽◾☔☕♈♉♊♋♌♍♎♏♐♑♒♓♿⚓⚡⚪⚫⚽⚾⛄⛅⛎⛔⛪⛲⛳⛵⛺⛽✅✊✋✨❌❎❓❔❕❗➕➖➗➰➿⬛⬜⭐⭕"
+
+/// Return the next colour glyph's byte range. Keep explicit text presentation and ordinary symbols in the font.
+priv fn clip_next_emoji(s: str, start: u64, limit: u64) -> (u64, u64) {
+    let i = start
+    while i < limit {
+        let end = emoji_cluster_end(s, i)
+        let n = end - i
+        if n > 3 || (n == 3 && s.byte(i) == 0xE2 && std.text.contains(CLIP_DEFAULT_EMOJI, s[i..end])) {
+            let glyph = s[i..end]
+            if !glyph.ends_with("\u{FE0E}") && emoji_is_cluster(glyph) { return (i, end) }
+        }
+        i = end
+    }
+    (limit, limit)
+}
+
+priv fn clip_inline_cut(s: str, start: u64, cols: u64, width: f32, size: f32) -> u64 needs { TextMeasure } {
+    let limit = clip_advance_chars(s, start, cols)
+    if limit < s.len() {
+        let (next, _) = combo_scalar_at(s, limit)
+        if combo_is_extender(next) || next == 0x200D || combo_is_regional(next) {
+            let stop = start
+            while stop < limit { stop = emoji_cluster_end(s, stop) }
+            limit = stop
+        }
+    }
+    let i = start
+    let room = width
+    while i < limit {
+        let (at, end) = clip_next_emoji(s, i, limit)
+        if at > i {
+            let part = s[i..at]
+            let w = view_text_w(part, size, 0)
+            if w > room {
+                let fit = clip_cluster_floor(part, view_fit_prefix_end(part, part.len(), room, size, 0))
+                return if fit == 0 && i == start { emoji_cluster_end(s, i) } else { i + fit }
+            }
+            room = room - w
+        }
+        if at == limit { return limit }
+        if size + 2.0 > room && at > start { return at }
+        room = room - (size + 2.0)
+        i = end
+    }
+    i
+}
+
+priv fn clip_inline_text(mut vs: LauncherViewState, rect: ui.Rect, clip: ui.Rect, s: str, options: TextOptions) needs { TextMeasure } {
+    let side = options.size + 2.0
+    let x = rect.x
+    let i: u64 = 0
+    while i < s.len() && x < rect.right() {
+        let (at, end) = clip_next_emoji(s, i, s.len())
+        if at > i {
+            let span = s[i..at]
+            let box = ui.Rect { x, y: rect.y, w: rect.right() - x, h: rect.h }
+            view_text(mut vs, box, clip, span, options)
+            if at == s.len() { return () }
+            x = x + view_text_w(span, options.size, options.weight.to_u64())
+        }
+        if x + side > rect.right() { return () }
+        let icon = ui.Rect { x, y: rect.y + (rect.h - side) * 0.5, w: side, h: side }
+        view_emit_icon(mut vs, icon, clip, s[at..end], ICON_EMOJI, 0, side, IconTint.Native)
+        x = x + side
+        i = end
+    }
+}

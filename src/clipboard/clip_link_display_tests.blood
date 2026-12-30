@@ -1,0 +1,53 @@
+namespace switchblade
+
+test "Clipboard distinguishes playback positions after enrichment, recopy and reload" {
+    let h = clip_test_history()
+    assert lc_video_time("https://youtu.be/abcdefghijk?t=1m30s") == Option<str>.Some("01:30")
+    assert lc_video_time("https://youtu.be/abcdefghijk#t=90") == Option<str>.Some("01:30")
+    let first = "https://youtu.be/abcdefghijk?t=42"
+    let second = "https://youtu.be/abcdefghijk?t=3712s"
+    assert ClipboardHistory.record(mut h, first, 100)
+    let id = h.items[0].id
+    assert ClipboardHistory.toggle_pin(mut h, id)
+    assert ClipboardHistory.record(mut h, second, 101)
+    assert ClipboardHistory.set_link_preview(mut h, first, link_demo_video(102))
+    assert ClipboardHistory.set_link_preview(mut h, second, link_demo_video(103))
+    assert ClipboardHistory.record(mut h, first, 104)
+    assert h.items.len() == 2 && h.items[0].id == id && h.items[0].pinned
+    let saved = ClipboardHistory.decode_tsv(ClipboardHistory.encode_tsv(h))
+    assert saved.items.len() == 2 && saved.items[0].text == first && saved.items[1].text == second
+    let full = ui.Rect { x: 0.0, y: 0.0, w: PANEL_W, h: PANEL_H }
+    provide { TextMeasure.Fixed } {
+        for i: u64 in 0..2 {
+            let item = saved.items[i]
+            let vs = LauncherViewState.new()
+            vm_emit_clip_link_row(mut vs, item, ClipLinkRowOptions { ry: CLIP_LIST_TOP, selected: true, headless: true }, full)
+            let position = if i == 0 { "00:42" } else { "1:01:52" }
+            assert vt_find_run(vs, position) is .Some
+            assert vt_find_run(vs, item.text) is .Some
+            let detail = LauncherViewState.new()
+            vm_emit_clip_preview_pane(mut detail, item, true, 110, full)
+            assert vt_find_run(detail, item.text) is .Some
+        }
+    }
+}
+
+test "Clipboard wraps the raw URL without covering pin and source details" {
+    let h = clip_test_history()
+    let url = "https://example.org/path/to/my/long/article?query=1234567890&item=abcdef1234567890#section"
+    assert ClipboardHistory.record(mut h, url, 100)
+    clip_set_top_source(mut h, "browser", "Browser")
+    h.items[0].pinned = true
+    let vs = LauncherViewState.new()
+    let full = ui.Rect { x: 0.0, y: 0.0, w: PANEL_W, h: PANEL_H }
+    provide { TextMeasure.Fixed } {
+        let list = LauncherViewState.new()
+        vm_emit_clip_link_row(mut list, h.items[0], ClipLinkRowOptions { ry: CLIP_LIST_TOP, selected: true, headless: true }, full)
+        let shown = bytes_into_str(list.text)
+        assert std.text.contains(shown, "https://example.org") && std.text.contains(shown, "#section")
+        vm_emit_clip_preview_pane(mut vs, h.items[0], true, 101, full)
+        assert std.text.contains(bytes_into_str(vs.text), url)
+        assert vt_find_run(vs, "Browser") is .Some
+        assert vt_find_run(vs, "Pinned") is .Some(pin) && vt_rect(pin.rect).bottom() <= LIST_BOTTOM
+    }
+}

@@ -133,6 +133,32 @@ priv fn emoji_is_cluster(cluster: str) -> bool {
     !want_base
 }
 
+@budget(max_heap_allocs: 0)
+priv fn emoji_cluster_end(s: str, start: u64) -> u64 {
+    let i = start
+    let (c0, n0) = combo_scalar_at(s, i)
+    i = i + n0
+    let flag_open = combo_is_regional(c0)
+    let joined = false
+    let more = true
+    while more && i < s.len() {
+        let (c, n) = combo_scalar_at(s, i)
+        if c == 0x200D {
+            joined = true
+            i = i + n
+        } else if joined || combo_is_extender(c) {
+            joined = false
+            i = i + n
+        } else if flag_open && combo_is_regional(c) {
+            flag_open = false
+            i = i + n
+        } else {
+            more = false
+        }
+    }
+    i
+}
+
 /// `s` split into the emoji a reader sees: a base with its selectors, skin tone, keycap and tags,
 /// ZWJ sequences (👨‍🚀) and flag pairs (🇮🇹) stay whole. Every other scalar stands alone.
 priv fn emoji_clusters(s: str) -> Vec<str> {
@@ -140,26 +166,7 @@ priv fn emoji_clusters(s: str) -> Vec<str> {
     let i = 0
     while i < s.len() {
         let start = i
-        let (c0, n0) = combo_scalar_at(s, i)
-        i = i + n0
-        let flag_open = combo_is_regional(c0)
-        let joined = false
-        let more = true
-        while more && i < s.len() {
-            let (c, n) = combo_scalar_at(s, i)
-            if c == 0x200D {
-                joined = true
-                i = i + n
-            } else if joined || combo_is_extender(c) {
-                joined = false
-                i = i + n
-            } else if flag_open && combo_is_regional(c) {
-                flag_open = false
-                i = i + n
-            } else {
-                more = false
-            }
-        }
+        i = emoji_cluster_end(s, start)
         out.push(s[start..i].clone())
     }
     out

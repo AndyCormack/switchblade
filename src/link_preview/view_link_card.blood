@@ -416,6 +416,28 @@ priv fn vm_emit_link_card(mut vs: LauncherViewState, clip: ClipEntry, headless: 
     }
 }
 
+priv fn lc_video_time(url: str) -> Option<str> {
+    let end = lp_find_byte_from(url, '#', 0) ?? url.len()
+    let q = lp_find_byte_from(url[0..end], '?', 0) ?? end
+    let raw = ""
+    if q < end {
+        let query = url[(q + 1)..end].clone()
+        raw = lp_query_param(query, "t")
+        if raw.len() == 0 { raw = lp_query_param(query, "start") }
+    }
+    if raw.len() == 0 && end < url.len() { raw = lp_query_param(url[(end + 1)..url.len()].clone(), "t") }
+    if raw.len() == 0 || raw.len() > 12 { return .None }
+    let seconds = if clip_all_digits(raw, 0) {
+        std.num.parse_i64(raw) ?? return .None
+    } else {
+        let (secs, used) = timer_read_span(raw, 0) ?? return .None
+        if used != raw.len() { return .None }
+        secs
+    }
+    if seconds >= 360000 { return .None }
+    .Some(timer_format_clock(seconds))
+}
+
 priv fn lc_row_symbol(card: LinkCardKind) -> str {
     match card {
         LinkCardKind.Tweet => "quote.bubble",
@@ -456,17 +478,22 @@ priv fn vm_emit_clip_link_row(
         view_emit_row_symbol_tile(mut vs, icon_r, RowSymbolTile { symbol: lc_row_symbol(m.card), selected: is_sel, lit: false }, list_clip, LAYER_BASE)
     }
 
-    let tag = link_row_tag(m)
-    let has_right = spos > 0 || tag.len() > 0
-    let tw: f32 = (if has_right { SPLIT_CONTENT_RIGHT - 52.0 } else { SPLIT_CONTENT_RIGHT }) - PROC_TITLE_X
+    let url = std.text.trim(clip.text)
+    let time = if m.card is LinkCardKind.Video { lc_video_time(url) ?? "" } else { "" }
+    let tag = if spos > 0 {
+        if time.len() > 0 { "$time · #$spos" } else { "#$spos" }
+    } else if time.len() > 0 { time } else { link_row_tag(m) }
+    let tag_w = if tag.len() > 0 { view_text_w(tag, TYPE_MICRO, 2).ceil() + 2.0 } else { 0.0 }
+    let tw = SPLIT_CONTENT_RIGHT - PROC_TITLE_X - (if tag_w > 0.0 { tag_w + 6.0 } else { 0.0 })
     let t_fit = lc_truncate_fit(if m.title.len() > 0 { m.title } else { clip.preview }, tw, TYPE_LABEL, 1)
-    let s_fit = lc_truncate_fit(if m.subtitle.len() > 0 { m.subtitle } else { m.domain }, tw, TYPE_MICRO, 0)
+    let url_w = SPLIT_CONTENT_RIGHT - PROC_TITLE_X
+    let s_fit = view_fit_text_middle(url, url_w, TYPE_MICRO, 0)
     let (title_r, sub_r) = ui.Rect { x: PROC_TITLE_X, y: ry + 1.5, w: tw, h: 33.0 }.split_top(18.0, 0.0)
     view_ink_text(mut vs, title_r, list_clip, t_fit, TYPE_LABEL, 1, 0, if is_sel { Ink.Title } else { Ink.Text }, if is_sel { State.Selected } else { State.Rest })
-    view_ink_text(mut vs, sub_r, list_clip, s_fit, TYPE_MICRO, 0, 0, Ink.Faint, State.Rest)
-    let tag_r = ui.Rect { x: SPLIT_CONTENT_RIGHT - 46.0, y: ry + 9.0, w: 46.0, h: 18.0 }
+    view_ink_text(mut vs, sub_r.with_w(url_w), list_clip, s_fit, TYPE_MICRO, 0, 0, Ink.Quiet, State.Rest)
+    let tag_r = ui.Rect { x: SPLIT_CONTENT_RIGHT - tag_w, y: title_r.y, w: tag_w, h: title_r.h }
     if spos > 0 {
-        view_ink_text(mut vs, tag_r, list_clip, "#$spos", TYPE_MICRO, 2, 2, Ink.Accent, State.Selected)
+        view_ink_text(mut vs, tag_r, list_clip, tag, TYPE_MICRO, 2, 2, Ink.Accent, State.Selected)
     } else if tag.len() > 0 {
         view_ink_text(mut vs, tag_r, list_clip, tag, TYPE_MICRO, 1, 2, Ink.Faint, State.Rest)
     }

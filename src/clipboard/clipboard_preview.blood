@@ -81,7 +81,7 @@ priv fn clip_make_preview(text: str) -> str {
     if collapsed.len() <= CLIP_PREVIEW_MAX_BYTES {
         collapsed
     } else {
-        let cut: u64 = utf8_floor(collapsed, CLIP_PREVIEW_MAX_BYTES - CLIP_ELLIPSIS_BYTES)
+        let cut = clip_cluster_floor(collapsed, CLIP_PREVIEW_MAX_BYTES - CLIP_ELLIPSIS_BYTES)
         let head: str = std.text.trim_end(collapsed[0..cut])
         "${head}…"
     }
@@ -235,7 +235,9 @@ priv fn clip_wrap_into_w(mut out: Vec<str>, line: str, max_lines: u64, max_cols:
     }
     loop (start: u64 = 0) {
         if start >= line.len() || out.len() >= max_lines { break () }
-        let cut = clip_fit_wrap_cut(line, start, max_cols, max_w, size, weight)
+        let cut = if weight == 0 {
+            clip_inline_cut(line, start, max_cols, max_w, size)
+        } else { clip_fit_wrap_cut(line, start, max_cols, max_w, size, weight) }
         if cut >= line.len() {
             out.push(line[start..line.len()].clone())
             break ()

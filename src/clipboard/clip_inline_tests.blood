@@ -1,0 +1,37 @@
+namespace switchblade
+
+test "Clipboard renders colour emoji inline in the row and preview and preserves exact text" {
+    let st = test_launcher(ViewMode.Clipboard, true)
+    st.platform = Platform.Windows
+    let h = clip_test_history()
+    let text = "Hello 😂 and 👩🏽‍🚀! ❤️"
+    assert ClipboardHistory.record(mut h, text, 100)
+    let full = ui.Rect { x: 0.0, y: 0.0, w: PANEL_W, h: PANEL_H }
+    provide { TextMeasure.Fixed } {
+        let row = LauncherViewState.new()
+        vm_emit_clip_list_row(mut row, h, st.catalog.cat, h.items[0], CLIP_LIST_TOP, true, true, full)
+        let detail = LauncherViewState.new()
+        vm_emit_clip_preview_pane(mut detail, h.items[0], true, 100, full)
+        for glyph in ["😂", "👩🏽‍🚀", "❤️"] {
+            assert est_has_emoji_icon(row, glyph)
+            assert est_has_emoji_icon(detail, glyph)
+        }
+        assert vt_find_run(row, " and ") is .Some && vt_find_run(detail, " and ") is .Some
+        assert ClipboardHistory.decode_tsv(ClipboardHistory.encode_tsv(h)).items[0].text == text
+    }
+}
+
+test "Clipboard wraps flags and joined emoji intact and honors text presentation" {
+    provide { TextMeasure.Fixed } {
+        let lines = clip_preview_lines_w("🇬🇧👩🏽‍🚀1️⃣", 4, 1, 20.0, TYPE_UI, 0)
+        assert lines == ["🇬🇧", "👩🏽‍🚀", "1️⃣"]
+        assert clip_preview_lines_w("♥\u{FE0E}", 4, 1, 40.0, TYPE_UI, 0) == ["♥\u{FE0E}"]
+        let plain = "Letters 123 # * ✓ ♫ ♥\u{FE0E}"
+        let vs = LauncherViewState.new()
+        let r = ui.Rect { x: 0.0, y: 0.0, w: 300.0, h: 18.0 }
+        clip_inline_text(mut vs, r, r, plain, size: TYPE_UI)
+        assert vs.icons.len() == 0 && vt_find_run(vs, plain) is .Some
+    }
+    let prefix = std.text.repeat("a", 88)
+    assert clip_make_preview("${prefix}👩🏽‍🚀tail") == "${prefix}…"
+}
