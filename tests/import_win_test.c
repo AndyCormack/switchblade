@@ -29,6 +29,13 @@ static void test_export(void) {
     assert(import_read(path, buf, frame) == (int64_t)frame);
     assert(memcmp(buf, "J\n", 2) == 0 && memcmp(buf + 2, json, written) == 0);
 
+    wchar_t backup[MAX_PATH];
+    assert(swprintf_s(backup, ARRAYSIZE(backup), L"%ls.RayConfig", name) > 0);
+    assert(MoveFileW(path, backup));
+    assert(import_read(backup, buf, frame) == (int64_t)frame);
+    assert(memcmp(buf, "R\n", 2) == 0 && memcmp(buf + 2, json, written) == 0);
+    assert(MoveFileW(backup, path));
+
     file = CreateFileW(path, GENERIC_WRITE, 0, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     assert(file != INVALID_HANDLE_VALUE);
     assert(SetFilePointer(file, LAUNCHER_IMPORT_MAX_OUT_BYTES + 1, NULL, FILE_BEGIN) != INVALID_SET_FILE_POINTER);

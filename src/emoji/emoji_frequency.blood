@@ -5,7 +5,7 @@ priv fn app_refresh_emoji_pick(mut st: LauncherState, host: HostHandle, glyph: s
     if !(st.mode is ViewMode.Emoji) || std.text.trim(st.query).len() != 0 { return () }
     if st.selected >= st.catalog.emoji_hits.len() { return () }
     let idx = st.catalog.emoji_hits[st.selected].emoji_idx
-    if st.catalog.emojis[idx].category == EmojiCategory.Combos || st.catalog.emojis[idx].glyph != glyph { return () }
+    if emoji_entry_glyph(st.catalog.emojis[idx], st.overrides.emoji_skin_tone) != glyph { return () }
     app_rebuild_emoji_rows(mut st, host, now_epoch_s())
     for i: u64 in 0..st.catalog.emoji_hits.len() {
         if st.catalog.emoji_hits[i].emoji_idx == idx {
@@ -18,11 +18,11 @@ priv fn app_refresh_emoji_pick(mut st: LauncherState, host: HostHandle, glyph: s
     }
 }
 
-priv fn app_copy_emoji_pick(mut st: LauncherState, host: HostHandle, glyph: str, now_ns: u64) needs { AppServices, std.sys.Clock } {
+priv fn app_copy_emoji_pick(mut st: LauncherState, host: HostHandle, glyph: str, ukey: str, now_ns: u64) needs { AppServices, std.sys.Clock } {
     if !host_write_clipboard_as(host, glyph, ClipboardWriteKind.Standard) {
         return app_set_toast(mut st, "Couldn’t copy to clipboard", now_ns)
     }
-    UsageStore.record_launch(mut st.catalog.usage, emoji_usage_key(glyph), st.query, now_epoch_s())
+    UsageStore.record_launch(mut st.catalog.usage, ukey, st.query, now_epoch_s())
     save_usage_store(st.home, st.catalog.usage)
     st.overlay.emoji_wave = emoji_pick_wave(st, now_ns)
     app_refresh_emoji_pick(mut st, host, glyph)

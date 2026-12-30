@@ -68,7 +68,10 @@ pub enum HttpOwner {
     WeatherSuggest { seq: u64 },
     Stock { seq: u64 },
     Translate { seq: u64 },
+    GifSearch { seq: u64 },
+    GifMedia { seq: u64 },
     Plugin { instance_id: u64, plugin_req_id: u64 },
+    PluginImage { seq: u64 },
 }
 
 /// Active request ID mapped to its owning subsystem.
@@ -615,13 +618,28 @@ priv fn app_oc_set_session_model(mut st: LauncherState, host: HostHandle, sid: s
 }
 
 priv fn app_oc_ask(mut st: LauncherState, host: HostHandle, req: OcPrompt) -> bool needs { Http } {
-    if host.raw == 0 || req.sid.len() == 0 || req.prompt.len() == 0 { return false }
+    if host.raw == 0 || req.sid.len() == 0 || (req.prompt.len() == 0 && req.files.len() == 0) { return false }
     let env = app_oc_env_for(st)
     let effs = oc_net_ask(mut st.live.http.oc, req, env)
     let had_eff = effs.len() > 0
     let ok = app_oc_run_effects(mut st.live.http, host, move effs)
     let waiting = st.live.http.oc.waiting_ask is .Some(wa) && wa.sid == req.sid
     ok && (had_eff || waiting)
+}
+
+priv fn app_oc_generate_text(mut st: LauncherState, host: HostHandle, seq: u64, prompt: str, model: str) -> bool needs { Http } {
+    if host.raw == 0 || seq == 0 || prompt.len() == 0 { return false }
+    let env = app_oc_env_for(st)
+    let effs = oc_net_generate_text(mut st.live.http.oc, seq, prompt, model, env)
+    if effs.len() == 0 { return false }
+    let ok = app_oc_run_effects(mut st.live.http, host, move effs)
+    ok && st.live.http.oc.generate_seq == seq
+}
+
+priv fn app_oc_cancel_generate(mut st: LauncherState, host: HostHandle) needs { Http } {
+    if st.live.http.oc.generate_seq == 0 { return () }
+    let effs = oc_net_cancel_generate(mut st.live.http.oc)
+    if effs.len() > 0 { let _ = app_oc_run_effects(mut st.live.http, host, move effs) }
 }
 
 priv fn app_oc_prompt(mut st: LauncherState, host: HostHandle, req: OcPrompt) -> bool needs { Http } {
@@ -681,7 +699,7 @@ priv fn app_apply_lp_errs_at(mut st: LauncherState, recs: Vec<str>, now_s: i64) 
         }
     }
     if any_updated {
-        app_save_clipboard(st)
+        let _ = app_save_clipboard(st)
         if st.mode is ViewMode.Clipboard { app_refresh_clip_keep_local(mut st, app_selected_clip_id(st), now_s) }
         if widget_tick_visible(st) && st.live.widgets_cfg.is_enabled(WidgetKind.Clipboard) {
             app_sync_live_widgets(mut st, now_s)
@@ -744,9 +762,12 @@ priv fn app_http_on_ready(mut st: LauncherState, mut vs: LauncherViewState, host
                         app_tr_apply_google(mut st, rec)
                     }
                 }
+                HttpOwner.GifSearch { seq } => app_gif_on_search_http(mut st, host, seq, events[i], now_ns)
+                HttpOwner.GifMedia { seq } => app_gif_on_media_http(mut st, host, seq, events[i], now_ns)
                 HttpOwner.Plugin { instance_id, plugin_req_id } => {
                     app_plugin_on_http(mut st, host, instance_id, plugin_req_id, events[i], now_ns)
                 }
+                HttpOwner.PluginImage { seq } => app_plugin_image_on_http(mut st, host, seq, events[i], now_ns)
             }
         }
     }

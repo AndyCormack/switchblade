@@ -57,12 +57,15 @@ static bool snip_save_formats(SnipPaste *paste) {
     return true;
 }
 
+extern void switchblade_win_clip_restored(DWORD seq);
+
 static void snip_restore_locked(SnipPaste *paste) {
     if (!EmptyClipboard()) return;
     for (unsigned i = 0; i < paste->count; i++) {
         SnipFormat *item = &paste->saved[i];
         if (SetClipboardData(item->format, item->data)) item->data = NULL;
     }
+    switchblade_win_clip_restored(GetClipboardSequenceNumber());
 }
 
 static void snip_end_paste(SnipPaste *paste) {

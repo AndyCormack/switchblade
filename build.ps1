@@ -23,12 +23,20 @@ function Install-PushHook {
 function Build-PortableRelease($source, $output) {
     $queue = Join-Path $HOME 'repos\Agents.Config\jobs\jobs.py'
     $bash = Join-Path $env:ProgramFiles 'Git\bin\bash.exe'
-    $blood = (Get-Content -Raw "$HOME\.agents\skill-library\blood-tools.json" | ConvertFrom-Json).blood
     git archive --format=tar "--output=$source.tar" $Commit
     # Git's tar interprets the drive letter as a remote host inside hooks.
     & "$env:SystemRoot\System32\tar.exe" -xf "$source.tar" -C $source
     $pin = Select-String -Path "$source\scripts\toolchain.sh" -Pattern '^BLOOD_TAG="([^"]+)"'
     $compiler = $pin.Matches[0].Groups[1].Value
+    $blood = Join-Path $PSScriptRoot ".toolchain\$compiler\bin\blood.exe"
+    if (Test-Path -LiteralPath $blood -PathType Leaf) {
+        $hash = Select-String -Path "$source\scripts\toolchain.sh" -Pattern '^BLOOD_WINDOWS_SHA256="([a-f0-9]{64})"'
+        if ((Get-FileHash -LiteralPath $blood -Algorithm SHA256).Hash -ne $hash.Matches[0].Groups[1].Value) {
+            throw "Blood $compiler doesn't match the pinned Windows checksum."
+        }
+    } else {
+        $blood = (Get-Content -Raw "$HOME\.agents\skill-library\blood-tools.json" | ConvertFrom-Json).blood
+    }
     if (!((& $blood --version) -like "blood $compiler *")) { throw "Expected Blood $compiler" }
 
     $env:SWITCHBLADE_VERSION = $version
@@ -42,7 +50,7 @@ function Build-PortableRelease($source, $output) {
 
     Push-Location -LiteralPath $source
     try {
-        python $queue run build --label "Switchblade $version" --wait 0 -- $bash scripts/build-windows.sh --release -o "$output\switchblade.exe" 2>&1 | Out-Host
+        py -3 $queue run build --label "Switchblade $version" --wait 0 -- $bash scripts/build-windows.sh --release -o "$output\switchblade.exe" 2>&1 | Out-Host
         Copy-Item LICENSE $output
         Copy-Item libs/bwasm/LICENSE "$output\LICENSE.bwasm"
         foreach ($name in 'switchblade.exe','switchblade.com','vcruntime140.dll','icons\vamp.png') {

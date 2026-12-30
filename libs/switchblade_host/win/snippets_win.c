@@ -989,7 +989,7 @@ static void snip_worker_apply(SnipWorker *w, const SnipApplyReq *req) {
         snip_worker_pending_clear(w);
         return;
     }
-    if (req->text_len > SNIP_AUTOEXPAND_MAX || req->cursor_back > SNIP_CURSOR_MAX ||
+    if (req->text_len > SNIP_AUTOEXPAND_MAX ||
         !snip_text_supported((const char *)req->text, (size_t)req->text_len)) {
         snip_worker_pending_clear(w);
         return;
@@ -1014,7 +1014,7 @@ static void snip_worker_apply(SnipWorker *w, const SnipApplyReq *req) {
 
     w->suppress_until_ms = GetTickCount64() + SNIP_SUPPRESS_MS;
     bool edited = snip_replace(w, req);
-    if (edited && req->cursor_back > 0u && snip_worker_sleep(20u)) {
+    if (edited && req->cursor_back > 0u && req->cursor_back <= SNIP_CURSOR_MAX && snip_worker_sleep(20u)) {
         (void)snip_left_arrows(pid, target, req->cursor_back);
     }
     if (edited) {
@@ -1457,7 +1457,7 @@ uint64_t switchblade_mac_snippets_apply(uint64_t host, const uint8_t *text, uint
 
     if (!have || snip_candidate_stale(at_ms, pid, target)) return 0u;
     // Refuse controls that can act as shortcuts before touching the selection.
-    if (text_len > SNIP_AUTOEXPAND_MAX || cursor_back > SNIP_CURSOR_MAX ||
+    if (text_len > SNIP_AUTOEXPAND_MAX ||
         !snip_text_supported((const char *)text, (size_t)text_len)) {
         return 0u;
     }
@@ -1478,7 +1478,7 @@ uint64_t switchblade_mac_snippets_apply(uint64_t host, const uint8_t *text, uint
         g_apply.seq = seq;
         g_apply.text = copy;
         g_apply.text_len = text_len;
-        g_apply.cursor_back = cursor_back;
+        g_apply.cursor_back = (cursor_back <= SNIP_CURSOR_MAX) ? cursor_back : 0u;
         copy = NULL;
         queued = true;
     }

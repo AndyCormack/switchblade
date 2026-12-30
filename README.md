@@ -12,11 +12,18 @@ A small, sharp launcher for macOS, Windows and Linux, written in [Blood](https:/
 | --- | --- |
 | **macOS 15+**, Apple Silicon | [Disk image](https://anoma.ly/release/switchblade/desktop/stable/macos-arm64-dmg) · [Zip](https://anoma.ly/release/switchblade/desktop/stable/macos-arm64) |
 | **Windows 11 x64** | [Installer](https://anoma.ly/release/switchblade/desktop/stable/windows-x64-setup) · [Zip](https://anoma.ly/release/switchblade/desktop/stable/windows-x64-zip) |
-| **Linux x64**, Wayland or X11 | [AppImage](https://anoma.ly/release/switchblade/desktop/stable/linux-x64-appimage) · [DEB](https://anoma.ly/release/switchblade/desktop/stable/linux-x64-deb) · [RPM](https://anoma.ly/release/switchblade/desktop/stable/linux-x64-rpm) · [Executable](https://anoma.ly/release/switchblade/desktop/stable/linux-x64) |
+| **Linux x64**, Wayland or X11 | [AppImage](https://anoma.ly/release/switchblade/desktop/stable/linux-x64-appimage) · [DEB](https://anoma.ly/release/switchblade/desktop/stable/linux-x64-deb) · [RPM](https://anoma.ly/release/switchblade/desktop/stable/linux-x64-rpm) · [AUR](https://aur.archlinux.org/packages/switchblade-bin) · [Executable](https://anoma.ly/release/switchblade/desktop/stable/linux-x64) |
+
+Or install with a package manager:
+
+```sh
+brew install --cask anomalyco/tap/switchblade   # macOS and Linux x64
+yay -S switchblade-bin                          # Arch Linux (AUR)
+```
 
 The Mac app is signed and notarized, the Windows builds are Authenticode-signed, and both update themselves.
 
-Linux needs glibc 2.38 or newer (`getconf GNU_LIBC_VERSION`). Make the AppImage or executable runnable with `chmod +x`, start `switchblade --background`, then bind a shortcut to `switchblade` in your compositor.
+Linux needs glibc 2.38 or newer (`getconf GNU_LIBC_VERSION`). Make the AppImage or executable runnable with `chmod +x` and start `switchblade --background`. The built-in Summon Hotkey defaults to `Alt+Space` on X11 and on Wayland compositors whose `GlobalShortcuts` portal assigns keys (configurable in onboarding and Settings › Hotkeys). On Hyprland, the portal registers the shortcut without assigning a key, so add a bind in your Hyprland config for `switchblade --toggle` (or bind the `global` dispatcher to `switchblade:sb-1`); on compositors without the portal, bind a shortcut to `switchblade --toggle`.
 
 
 ## What’s inside
@@ -52,8 +59,10 @@ icons and the deployed commit ID. Settings and snippets stay in your profile.
 The push has already succeeded when deployment starts. Check `.build/deploy.log`
 and the installed `commit.txt` if deployment fails. Run `./build.ps1 -Deploy`
 to retry the pushed revision or `./build.ps1 -Release` to build HEAD locally.
-Both commands need the managed Blood compiler, Agents.Config job queue, Git
-for Windows and the Windows build tools below.
+Both commands need the Agents.Config job queue, the Windows `py -3` launcher,
+Git for Windows and the Windows build tools below. To use the project's pinned Blood version, run
+`./scripts/install-toolchain.sh windows-x86_64` in Git Bash. The release script
+checks its checksum and falls back to the managed compiler if the local copy is absent.
 
 Select a command and press Ctrl+Shift+H to record its global hotkey. Windows
 shortcuts such as Win+V can replace the system action while Switchblade runs.

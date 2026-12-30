@@ -11,6 +11,8 @@ static DWORD sequence = 1;
 static HANDLE clip;
 static int opens;
 static int excluded;
+static DWORD restored;
+void switchblade_win_clip_restored(DWORD seq) { restored = seq; }
 
 static HANDLE set_data(UINT format, HANDLE data) {
     if (format == CF_UNICODETEXT) clip = data;
@@ -195,6 +197,8 @@ static void temporary_paste(void) {
     assert(excluded && !wcscmp(GlobalLock(clip), L"one\ntwo"));
     GlobalUnlock(clip);
     snip_end_paste(&paste);
+    assert(restored == sequence);
+    restored = 0;
     assert(!wcscmp(GlobalLock(clip), L"original"));
     GlobalUnlock(clip);
 
@@ -203,6 +207,7 @@ static void temporary_paste(void) {
     clear_clip();
     set_data(CF_UNICODETEXT, snip_copy_bytes(L"new", sizeof(L"new")));
     snip_end_paste(&paste);
+    assert(!restored);
     assert(!wcscmp(GlobalLock(clip), L"new"));
     GlobalUnlock(clip);
     clear_clip();

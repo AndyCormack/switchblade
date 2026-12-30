@@ -6,18 +6,22 @@ priv fn app_link_preview_cache_dir(home: str) -> str {
 }
 
 priv fn app_unlink_evicted_clip_files(mut st: LauncherState) needs { Store } {
+    let evicted = ClipboardHistory.drain_evicted_images(mut st.clipboard)
+    if !st.is_live() || evicted.len() == 0 { return () }
+    let live = clip_referenced_paths(st.clipboard.items)
     let img_dir = host_data_path(st.home, "clip-images")
     let lp_dir = app_link_preview_cache_dir(st.home)
-    for p in ClipboardHistory.drain_evicted_images(mut st.clipboard) {
-        if preview_unlink_ok(p, lp_dir) || clip_should_unlink_skipped_image(st.clipboard.items, p, img_dir) {
+    for p in evicted {
+        if !live.contains_str(p) && (preview_unlink_ok(p, lp_dir) || preview_unlink_ok(p, img_dir)) {
             host_unlink_file(p)
         }
     }
 }
 
 priv fn app_after_clip_recorded(mut st: LauncherState, keep: Option<ClipId>) needs { Store, std.sys.Clock } {
-    app_unlink_evicted_clip_files(mut st)
-    app_save_clipboard(st)
+    if app_save_clipboard(st) {
+        app_unlink_evicted_clip_files(mut st)
+    }
     if st.mode is ViewMode.Clipboard { app_refresh_clip_keep(mut st, keep) }
     if widget_tick_visible(st) && st.live.widgets_cfg.is_enabled(WidgetKind.Clipboard) {
         app_sync_live_widgets(mut st, now_epoch_s())
@@ -54,9 +58,10 @@ priv fn app_maybe_fetch_selected_link(mut st: LauncherState, host: HostHandle, n
         LinkPreviewStatus.Ready => fetched_s > 0 && now_s > fetched_s + LINK_TTL_S,
         LinkPreviewStatus.Failed => fetched_s > 0 && now_s > fetched_s + LINK_NEG_TTL_S,
     }
-    if !need || st.live.link_in_flight_url == st.clipboard.items[idx].text { return () }
+    if !need { return () }
     if !(preview_policy(st.clipboard.items[idx].text) is PreviewPolicy.Fetchable) { return () }
-    let url = st.clipboard.items[idx].text.clone()
+    let url = lp_normalize_fetch_url(st.clipboard.items[idx].text)
+    if st.live.link_in_flight_url == url { return () }
     if st.live.link_budget_window_ns == 0 || now_ns >= st.live.link_budget_window_ns + 60_000_000_000 {
         st.live.link_budget_window_ns = now_ns
         st.live.link_budget_used = 0
@@ -82,7 +87,7 @@ priv fn clip_image_preflight_allowed(ov: OverrideStore, front_bid: str, front_na
     !has_front || !clip_should_skip_source(ov, front_bid, front_name)
 }
 
-/// A mixed copy can reinsert a PNG evicted by its text entry before cleanup runs.
+/// True when a freshly written clipboard PNG from a skipped source app is unreferenced and safe to unlink.
 priv fn clip_should_unlink_skipped_image(items: Vec<ClipEntry>, path: str, img_dir: str) -> bool {
     (clip_find_image(items, path) is .None) && preview_unlink_ok(path, img_dir)
 }
@@ -96,6 +101,13 @@ priv fn app_known_frontmost_source(st: LauncherState, host: HostHandle) -> (str,
     } else {
         (st.chat.ctx.bundle_id.clone(), st.chat.ctx.app_name.clone())
     }
+}
+
+/// Update clipboard recording and keep the host change watcher in sync, skipping existing contents when enabled.
+priv fn app_set_clip_recording(mut st: LauncherState, host: HostHandle, on: bool) needs { Clipboard } {
+    if on { host_clipboard_sync(host) }
+    ClipboardHistory.set_recording(mut st.clipboard, on)
+    host_clipboard_watch(host, on)
 }
 
 priv fn app_poll_clipboard(mut st: LauncherState, host: HostHandle, mut clip_buf: [u8]) needs { AppServices, std.sys.Fs, std.sys.Clock } {

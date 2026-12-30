@@ -30,10 +30,13 @@ static size_t count_sent(WORD vk, bool up) {
     return n;
 }
 
-static bool win_down;
 static DWORD foreground_pid;
-static SHORT fake_state(int vk) { return win_down && vk == VK_LWIN ? (SHORT)0x8000 : 0; }
 #define GetWindowThreadProcessId(h,p) (*(p) = foreground_pid)
+static bool fake_down[256];
+static SHORT fake_state(int vk) {
+    if (vk >= 0 && vk < 256 && fake_down[vk]) return (SHORT)0x8000;
+    return 0;
+}
 static UINT fake_send(UINT count, INPUT *in, int size) {
     assert(count == 1 && size == sizeof(INPUT));
     assert(sent_n < sizeof(sent) / sizeof(sent[0]));
@@ -55,18 +58,20 @@ static LRESULT fake_next(HHOOK h, int code, WPARAM wp, LPARAM lp) {
 #define CallNextHookEx fake_next
 #include "../libs/switchblade_host/win/keys_win.c"
 
-static int64_t last;
 static uint64_t last_kind;
+static int64_t last;
 static int captured;
 bool switchblade_win_record_chord(uint64_t host, UINT vk, UINT fs) {
     assert(host == 1 && vk == 'V' && fs == MOD_WIN);
     captured++;
     return true;
 }
+static size_t post_n;
 uint64_t blood_ui_post_event(uint64_t h, uint64_t k, uint64_t m, int64_t a, int64_t b) {
-    (void)h; (void)k; (void)m; (void)b;
-    last = a;
+    (void)h; (void)m; (void)b;
     last_kind = k;
+    last = a;
+    post_n++;
     return 1;
 }
 
@@ -203,7 +208,7 @@ int main(void) {
     assert(!press(VK_TAB, WM_SYSKEYDOWN, LLKHF_ALTDOWN) && last == 0 && held == 3);
     assert(press(VK_CAPITAL, WM_KEYUP, 0) && held == 0);
 
-    // 8. Desktop switch (Win+L / Ctrl+Alt+Del / UAC) posts both resets and releases held modifiers.
+    // 8. Desktop switch (Win+L / Ctrl+Alt+Del / UAC) resets hooks and releases held modifiers.
     MSG msg;
     (void)PeekMessageW(&msg, NULL, 0u, 0u, PM_NOREMOVE);
     reset_sent();
@@ -211,23 +216,31 @@ int main(void) {
     assert(!press('T', WM_KEYDOWN, 0) && held == 3);
     h_cmd_tab_active = true;
     h_tab_down = true;
+    h_copilot.f23_down = true;
+    h_consumed['V'] = true;
+    h_double_tap.phase = SB_DT_WAIT_SECOND;
 
     hk_win_event_proc(NULL, EVENT_SYSTEM_FOREGROUND, NULL, 0, 0, 0, 0);
-    assert(!PeekMessageW(&msg, NULL, SB_HK_MSG_RESET_HYPER, SB_HK_MSG_RESET_CMD_TAB, PM_REMOVE));
+    assert(!PeekMessageW(&msg, NULL, SB_HK_MSG_RESET_HYPER, SB_HK_MSG_RESET_CHORDS, PM_REMOVE));
 
     hk_win_event_proc(NULL, EVENT_SYSTEM_DESKTOPSWITCH, NULL, 0, 0, 0, 0);
     bool got_hyper = false;
     bool got_cmd_tab = false;
-    while (PeekMessageW(&msg, NULL, SB_HK_MSG_RESET_HYPER, SB_HK_MSG_RESET_CMD_TAB, PM_REMOVE)) {
+    bool got_copilot = false;
+    bool got_dt = false;
+    while (PeekMessageW(&msg, NULL, SB_HK_MSG_RESET_HYPER, SB_HK_MSG_RESET_CHORDS, PM_REMOVE)) {
         if (msg.message == SB_HK_MSG_RESET_HYPER) got_hyper = true;
         if (msg.message == SB_HK_MSG_RESET_CMD_TAB) got_cmd_tab = true;
+        if (msg.message == SB_HK_MSG_RESET_COPILOT) got_copilot = true;
+        if (msg.message == SB_HK_MSG_RESET_DOUBLE_TAP) got_dt = true;
         assert(hk_handle_msg(msg.message));
     }
-    assert(got_hyper && got_cmd_tab);
+    assert(got_hyper && got_cmd_tab && got_copilot && got_dt && !h_consumed['V']);
     assert(held == 0 && h_mods_down == 0u);
-    assert(!h_hyper_held && !h_hyper_chorded && !h_cmd_tab_active && !h_tab_down);
+    assert(!h_hyper_held && !h_hyper_chorded && !h_cmd_tab_active && !h_tab_down && !h_copilot.f23_down);
+    assert(h_double_tap.phase == SB_DT_IDLE);
 
-    win_down = true;
+    fake_down[VK_LWIN] = true;
     g_recording = true;
     assert(!press('V', WM_KEYDOWN, 0) && !captured);
     foreground_pid = GetCurrentProcessId();
@@ -243,19 +256,84 @@ int main(void) {
     g_chord_count = 1;
     assert(!press('X', WM_KEYDOWN, 0));
     assert(!press('V', WM_KEYDOWN, LLKHF_INJECTED));
-    assert(press('V', WM_KEYDOWN, 0) && last_kind == 11 && last == 100);
+    assert(press('V', WM_KEYDOWN, 0) && last_kind == SWITCHBLADE_EV_HOTKEY && last == 100);
     last = 0;
     assert(press('V', WM_KEYDOWN, 0) && !last);
-    win_down = false;
+    fake_down[VK_LWIN] = false;
     assert(press('V', WM_KEYUP, 0));
     assert(!press('V', WM_KEYDOWN, 0));
     g_hk_cmd_tab_on = g_hk_hyper_on = false;
     assert(switchblade_win_bind_chord(1, 100, 0, 0));
     assert(!g_chord_count);
 
-    // Shutdown clears enabled flags cleanly when no hook thread is running.
-    switchblade_win_keys_shutdown();
-    assert(!g_hk_hyper_on && !g_hk_cmd_tab_on);
+    // 9. Opt-in Copilot key (Win+Shift+F23): off passes through; on swallows F23, masks Win,
+    //    posts SWITCHBLADE_EV_HOTKEY on key-down, ignores repeats/injected, and lets Win/Shift up pass.
+    fake_down[VK_LWIN] = true;
+    fake_down[VK_LSHIFT] = true;
+    reset_sent();
+    post_n = 0;
+    last_kind = 0;
+    last = 0;
+    assert(!press(VK_F23, WM_KEYDOWN, 0) && post_n == 0 && sent_n == 0);
 
-    puts("PASS: Hyperkey, Alt+Tab, Win+V capture and background dispatch, desktop-switch reset and shutdown");
+    g_hk_copilot_on = true;
+    assert(!press(VK_F23, WM_KEYDOWN, LLKHF_INJECTED) && post_n == 0 && sent_n == 0);
+    assert(!press_ex(VK_F23, WM_KEYDOWN, 0, SB_HK_INJECT_TAG) && post_n == 0 && sent_n == 0);
+
+    fake_down[VK_LCONTROL] = true;
+    assert(!press(VK_F23, WM_KEYDOWN, 0) && post_n == 0 && sent_n == 0);
+    fake_down[VK_LCONTROL] = false;
+
+    assert(press(VK_F23, WM_KEYDOWN, 0));
+    assert(post_n == 1 && last_kind == SWITCHBLADE_EV_HOTKEY && last == SB_HK_HOTKEY_TOGGLE);
+    assert(held == 0 && sent_n == 2);
+    assert(sent[0].vk == SB_HK_MASK_VK && !(sent[0].flags & KEYEVENTF_KEYUP));
+    assert(sent[1].vk == SB_HK_MASK_VK && (sent[1].flags & KEYEVENTF_KEYUP));
+    assert_all_tagged();
+
+    assert(press(VK_F23, WM_KEYDOWN, 0) && post_n == 1 && sent_n == 2);
+    assert(press(VK_F23, WM_KEYUP, 0) && post_n == 1 && sent_n == 2);
+    fake_down[VK_LSHIFT] = false;
+    assert(!press(VK_LSHIFT, WM_KEYUP, 0));
+    fake_down[VK_LWIN] = false;
+    assert(!press(VK_LWIN, WM_KEYUP, 0));
+
+    // 10. Opt-in double-tap modifier summon: never swallows, fires on second release,
+    //     cancels on chords, mouse-down, and injected events.
+    g_hk_copilot_on = false;
+    g_hk_double_tap_mod = SB_WIN_MOD_CMD;
+    hk_reset_double_tap();
+    post_n = 0;
+    last_kind = 0;
+    last = 0;
+    assert(!press(VK_LCONTROL, WM_KEYDOWN, 0) && post_n == 0);
+    assert(!press(VK_LCONTROL, WM_KEYUP, 0) && post_n == 0);
+    assert(!press(VK_LCONTROL, WM_KEYDOWN, 0) && post_n == 0);
+    assert(!press(VK_LCONTROL, WM_KEYUP, 0) && post_n == 1);
+    assert(last_kind == SWITCHBLADE_EV_HOTKEY && last == SB_HK_HOTKEY_TOGGLE);
+
+    // Ctrl+C followed by a bare Ctrl tap does not fire.
+    post_n = 0;
+    assert(!press(VK_LCONTROL, WM_KEYDOWN, 0));
+    assert(!press('C', WM_KEYDOWN, 0));
+    assert(!press('C', WM_KEYUP, 0));
+    assert(!press(VK_LCONTROL, WM_KEYUP, 0));
+    assert(!press(VK_LCONTROL, WM_KEYDOWN, 0));
+    assert(!press(VK_LCONTROL, WM_KEYUP, 0) && post_n == 0);
+
+    // Mouse-down between taps cancels.
+    assert(!hk_mouse_proc(HC_ACTION, WM_LBUTTONDOWN, 0));
+    assert(!press(VK_LCONTROL, WM_KEYDOWN, 0));
+    assert(!press(VK_LCONTROL, WM_KEYUP, 0) && post_n == 0);
+
+    // Injected event between taps cancels.
+    assert(!press(VK_LCONTROL, WM_KEYDOWN, LLKHF_INJECTED));
+    assert(!press(VK_LCONTROL, WM_KEYDOWN, 0));
+    assert(!press(VK_LCONTROL, WM_KEYUP, 0) && post_n == 0);
+
+    // 11. Shutdown clears enabled flags cleanly when no hook thread is running.
+    switchblade_win_keys_shutdown();
+    assert(!g_hk_hyper_on && !g_hk_cmd_tab_on && !g_hk_copilot_on && g_hk_double_tap_mod == 0u);
+
+    puts("PASS: Hyperkey deferred tap, chords, extended keys, mask key, Alt+Tab, Win+V capture and background dispatch, Copilot key, double-tap, desktop-switch reset, and shutdown");
 }

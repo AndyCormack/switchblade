@@ -29,6 +29,9 @@ static int64_t import_read(const wchar_t *path, uint8_t *buf, uint64_t cap) {
     if (!_wcsicmp(ext, L".json")) {
         tag = 'J';
         limit = LAUNCHER_IMPORT_MAX_OUT_BYTES;
+    } else if (!_wcsicmp(ext, L".rayconfig")) {
+        tag = 'R';
+        limit = LAUNCHER_IMPORT_MAX_INPUT_BYTES;
     } else if (!_wcsicmp(ext, L".alfredsnippets") || !_wcsicmp(ext, L".zip")) {
         tag = 'A';
         limit = LAUNCHER_IMPORT_MAX_INPUT_BYTES;
@@ -71,8 +74,8 @@ int64_t switchblade_mac_pick_import(uint64_t host, uint8_t *buf, uint64_t cap) {
     OPENFILENAMEW picker = {
         .lStructSize = sizeof(picker), .hwndOwner = owner,
         .lpstrFile = path, .nMaxFile = ARRAYSIZE(path), .lpstrTitle = L"Import",
-        .lpstrFilter = L"Supported exports\0*.json;*.alfredsnippets;*.zip;*.csv;*.tsv;*.yml;*.yaml;*.plist;*.textexpander\0"
-                       L"Raycast JSON\0*.json\0Alfred snippets\0*.alfredsnippets;*.zip\0",
+        .lpstrFilter = L"Supported exports\0*.json;*.rayconfig;*.alfredsnippets;*.zip;*.csv;*.tsv;*.yml;*.yaml;*.plist;*.textexpander\0"
+                       L"Raycast exports\0*.json;*.rayconfig\0Alfred snippets\0*.alfredsnippets;*.zip\0",
         .Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_HIDEREADONLY |
                  OFN_DONTADDTORECENT | OFN_NODEREFERENCELINKS | OFN_EXPLORER,
     };
