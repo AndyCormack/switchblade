@@ -391,6 +391,7 @@ uint64_t switchblade_mac_read_active_browser_tab(uint64_t host, uint8_t *buf, ui
 }
 
 extern bool switchblade_win_app_identity(HWND, DWORD, char *, size_t, char *, size_t);
+extern bool switchblade_win_stage_paste(uint64_t host, const uint8_t *text, uint64_t text_len);
 extern bool switchblade_win_paste_current(HWND window, HWND focus, DWORD pid, DWORD sequence);
 
 typedef struct {
@@ -586,7 +587,7 @@ uint64_t switchblade_mac_ai_paste_back(uint64_t host, const uint8_t *text, uint6
     pinned = 0;
     ReleaseSRWLockExclusive(&sel_lock);
     if (!job->before.window || GetForegroundWindow() != job->before.window ||
-        !switchblade_mac_write_clipboard(host, text, len)) { free(job); return 0; }
+        !switchblade_win_stage_paste(host, text, len)) { free(job); return 0; }
     job->sequence = GetClipboardSequenceNumber();
     HANDLE th = CreateThread(NULL, 0, paste_worker, job, 0, NULL);
     if (!th) { free(job); return 0; }

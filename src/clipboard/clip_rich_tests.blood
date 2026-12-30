@@ -150,6 +150,46 @@ test "the macOS rich read keeps the concealed, password-manager and same-change 
     }
 }
 
+test "Windows records text copied inside Switchblade and preserves the source and rich text of a copied row" {
+    provide { std.sys.Host, ClipboardSimStore, AppTest } { provide { Clipboard.Sim } {
+        let st = test_launcher(ViewMode.Clipboard, false)
+        st.platform = Platform.Windows
+        st.clipboard = cr_history()
+        let host = HostHandle { raw: 0 }
+        let raw = std.bytes.Bytes.zeroed(256)
+        let buf: [u8] = raw.slice_mut(0, 256)
+        assert ClipboardHistory.record(mut st.clipboard, "line\nbreak", now_epoch_s())
+        clip_set_top_source(mut st.clipboard, "editor.exe", "Editor")
+        assert ClipboardHistory.set_top_rich(mut st.clipboard, "", "<p>line<br>break</p>")
+        let id = st.clipboard.items[0].id
+        assert ClipboardHistory.record(mut st.clipboard, "https://example.org/", now_epoch_s())
+        app_refresh_clip_keep(mut st, .None)
+        ClipboardSimControl.set_source("Switchblade.exe", "Switchblade")
+
+        app_exec_clip_action(mut st, host, RowActionKind.CopyMarkdownLink, 100)
+        let markdown = ClipboardSimControl.read_text()
+        assert markdown.contains("](https://example.org/")
+        ClipboardSimControl.push_poll_text(markdown)
+        app_poll_clipboard(mut st, host, mut buf)
+        assert st.clipboard.items.len() == 3 && st.clipboard.items[0].text == markdown
+        assert st.clipboard.items[0].src_name == "Switchblade"
+
+        app_refresh_clip_keep(mut st, .Some(id))
+        app_exec_clip_action(mut st, host, RowActionKind.CopyResult, 200)
+        assert ClipboardSimControl.read_text() == "line\nbreak"
+        ClipboardSimControl.push_poll_text("line\r\nbreak")
+        app_poll_clipboard(mut st, host, mut buf)
+        assert st.clipboard.items.len() == 3 && st.clipboard.items[0].id == id
+        assert st.clipboard.items[0].src_name == "Editor"
+        assert st.clipboard.items[0].html == "<p>line<br>break</p>"
+
+        assert OverrideStore.ignore_clip_source(mut st.overrides, "Switchblade")
+        ClipboardSimControl.push_poll_text("ignored")
+        app_poll_clipboard(mut st, host, mut buf)
+        assert st.clipboard.items.len() == 3
+    } }
+}
+
 test "capturing HTML that pushes history over max_bytes evicts the older unpinned clip immediately" {
     provide { std.sys.Host, ClipboardSimStore, AppTest } {
         provide { Clipboard.Sim } {

@@ -315,14 +315,14 @@ static bool clip_clipboard_blocked_locked(void) {
     return false;
 }
 
-static void clip_note_source_from_owner(void) {
-    HWND owner = GetClipboardOwner();
-    if (!owner) owner = GetForegroundWindow();
-    char exe[256];
-    DWORD pid = 0u;
-    if (!clip_exe_for_window(owner, exe, sizeof(exe), &pid)) return;
-    if (pid == GetCurrentProcessId()) return;
-    char stem[256];
+static void clip_note_source_from_owner(bool self_owned) {
+    char exe[256] = "Switchblade.exe";
+    if (!self_owned) {
+        HWND owner = GetClipboardOwner();
+        if (!owner) owner = GetForegroundWindow();
+        if (!clip_exe_for_window(owner, exe, sizeof(exe), NULL)) exe[0] = 0;
+    }
+    char stem[256] = { 0 };
     clip_exe_stem(exe, stem, sizeof(stem));
     AcquireSRWLockExclusive(&g_clip_lock);
     memcpy(g_src_bundle, exe, sizeof(g_src_bundle));
@@ -870,10 +870,13 @@ static uint8_t *clip_normalize_crlf_utf8(const uint8_t *text, size_t text_len,
     return buf;
 }
 
-static uint64_t clip_write_text_internal(HWND owner, const uint8_t *text, uint64_t text_len, bool secret,
+typedef enum { CLIP_WRITE_COPY, CLIP_WRITE_PASTE, CLIP_WRITE_SECRET } ClipWriteKind;
+
+static uint64_t clip_write_text_internal(HWND owner, const uint8_t *text, uint64_t text_len, ClipWriteKind kind,
                                          const uint8_t *rtf, uint64_t rtf_len,
                                          const uint8_t *html, uint64_t html_len) {
     if (!text || text_len == 0u || text_len > CLIP_TEXT_CAP) return 0u;
+    bool secret = kind == CLIP_WRITE_SECRET;
     size_t norm_len = 0u;
     bool norm_failed = false;
     uint8_t *norm = clip_normalize_crlf_utf8(text, (size_t)text_len, &norm_len, &norm_failed);
@@ -897,7 +900,7 @@ static uint64_t clip_write_text_internal(HWND owner, const uint8_t *text, uint64
             }
         }
     }
-    uint64_t hash = h ? clip_fnv1a_bytes(src, src_len) : 0u;
+    uint64_t hash = h && kind != CLIP_WRITE_COPY ? clip_fnv1a_bytes(src, src_len) : 0u;
     if (norm) {
         if (secret) SecureZeroMemory(norm, norm_len);
         free(norm);
@@ -920,6 +923,14 @@ static uint64_t clip_write_text_internal(HWND owner, const uint8_t *text, uint64
         clip_put_rich_locked(0, rtf, rtf_len);
         clip_put_rich_locked(1, html, html_len);
     }
+    if (ok && kind == CLIP_WRITE_COPY) {
+        // Leave explicit copies for the normal history filters, even when the same text is copied twice.
+        AcquireSRWLockExclusive(&g_clip_lock);
+        g_last_text_hash = 0u;
+        ReleaseSRWLockExclusive(&g_clip_lock);
+        CloseClipboard();
+        return 1u;
+    }
     uint64_t seq = GetClipboardSequenceNumber();
     CloseClipboard();
     if (!ok) return 0u;
@@ -935,18 +946,18 @@ static uint64_t clip_write_text_internal(HWND owner, const uint8_t *text, uint64
 }
 
 uint64_t switchblade_mac_write_clipboard(uint64_t host, const uint8_t *text, uint64_t text_len) {
-    return clip_write_text_internal(clip_owner_hwnd(host), text, text_len, false, NULL, 0, NULL, 0);
+    return clip_write_text_internal(clip_owner_hwnd(host), text, text_len, CLIP_WRITE_COPY, NULL, 0, NULL, 0);
 }
 
 uint64_t switchblade_mac_write_clipboard_rich(uint64_t host, const uint8_t *text, uint64_t text_len,
                                              const uint8_t *rtf, uint64_t rtf_len,
                                              const uint8_t *html, uint64_t html_len) {
     if (!host) return 0;
-    return clip_write_text_internal(clip_owner_hwnd(host), text, text_len, false, rtf, rtf_len, html, html_len);
+    return clip_write_text_internal(clip_owner_hwnd(host), text, text_len, CLIP_WRITE_COPY, rtf, rtf_len, html, html_len);
 }
 
 uint64_t switchblade_mac_clipboard_set_secret(const uint8_t *text, uint64_t text_len) {
-    return clip_write_text_internal(clip_owner_hwnd(0u), text, text_len, true, NULL, 0, NULL, 0);
+    return clip_write_text_internal(clip_owner_hwnd(0u), text, text_len, CLIP_WRITE_SECRET, NULL, 0, NULL, 0);
 }
 
 uint64_t switchblade_mac_clipboard_sync(uint64_t host) {
@@ -1015,7 +1026,7 @@ uint64_t switchblade_mac_clipboard_poll(uint64_t host, uint8_t *buf, uint64_t ca
     ReleaseSRWLockExclusive(&g_clip_lock);
     clip_listener_reset_retry();
     if (!fresh) return 0u;
-    clip_note_source_from_owner();
+    clip_note_source_from_owner(self_owned);
     return n;
 }
 
@@ -1767,7 +1778,7 @@ uint64_t switchblade_mac_clipboard_poll_image(uint64_t host, const uint8_t *dir,
         int out_wrote = snprintf((char *)out_buf, (size_t)out_cap, "%s\t%u\t%u\t%zu", path, pw, ph, png_len);
         if (out_wrote > 0 && (uint64_t)out_wrote < out_cap) result = (uint64_t)out_wrote;
     }
-    if (result) clip_note_source_from_owner();
+    if (result) clip_note_source_from_owner(self_owned);
     free(path);
     free(png);
     return result;
@@ -2216,20 +2227,25 @@ static uint64_t clip_start_paste_back(uint64_t cursor_back) {
     return 1u;
 }
 
+bool switchblade_win_stage_paste(uint64_t host, const uint8_t *text, uint64_t text_len) {
+    return host && clip_write_text_internal(clip_owner_hwnd(host), text, text_len, CLIP_WRITE_PASTE, NULL, 0, NULL, 0);
+}
+
 uint64_t switchblade_mac_ax_paste_back(uint64_t host, const uint8_t *text, uint64_t text_len, uint64_t cursor_back) {
-    if (host == 0u || !switchblade_mac_write_clipboard(host, text, text_len)) return 0u;
+    if (!switchblade_win_stage_paste(host, text, text_len)) return 0u;
     return clip_start_paste_back(cursor_back);
 }
 
 uint64_t switchblade_mac_ax_paste_back_secret(uint64_t host, const uint8_t *text, uint64_t text_len) {
-    if (host == 0u || !clip_write_text_internal(clip_owner_hwnd(host), text, text_len, true, NULL, 0, NULL, 0)) return 0u;
+    if (!host || !clip_write_text_internal(clip_owner_hwnd(host), text, text_len, CLIP_WRITE_SECRET, NULL, 0, NULL, 0)) return 0u;
     return clip_start_paste_back(0u);
 }
 
 uint64_t switchblade_mac_ax_paste_back_rich(uint64_t host, const uint8_t *text, uint64_t text_len,
                                           const uint8_t *rtf, uint64_t rtf_len,
                                           const uint8_t *html, uint64_t html_len) {
-    if (!switchblade_mac_write_clipboard_rich(host, text, text_len, rtf, rtf_len, html, html_len)) return 0;
+    if (!host || !clip_write_text_internal(clip_owner_hwnd(host), text, text_len, CLIP_WRITE_PASTE,
+                                           rtf, rtf_len, html, html_len)) return 0;
     return clip_start_paste_back(0);
 }
 

@@ -818,9 +818,11 @@ static void test_write_normalizes_lf_to_crlf(void) {
     // while another app copying the same text is recorded.
     reset_all();
     CHECK(switchblade_mac_write_clipboard(42u, (const uint8_t *)"one\ntwo", 7u) == 1u);
+    uint8_t buf[64] = { 0 };
+    CHECK(switchblade_mac_clipboard_poll(42u, buf, sizeof(buf)) == 8u);
+    CHECK(strcmp((const char *)buf, "one\r\ntwo") == 0);
     CHECK(g_last_text_hash == clip_fnv1a_bytes((const uint8_t *)"one\r\ntwo", 8u));
     g_fake_seq++;
-    uint8_t buf[64] = { 0 };
     CHECK(switchblade_mac_clipboard_poll(42u, buf, sizeof(buf)) == 0u);
     g_fake_clip_owner = (HWND)(uintptr_t)0x99990u;
     g_fake_seq++;
@@ -831,6 +833,45 @@ static void test_write_normalizes_lf_to_crlf(void) {
     CHECK(switchblade_mac_clipboard_set_secret((const uint8_t *)"s1\ns2", 5u) == 1u);
     CHECK(fake_text_equals(L"s1\r\ns2"));
     CHECK(switchblade_mac_write_clipboard(42u, (const uint8_t *)"\xFF\n", 2u) == 0u);
+}
+
+static void test_explicit_copy_reaches_history_once(void) {
+    reset_all();
+    uint8_t buf[64] = { 0 };
+    const uint8_t text[] = "selection";
+    const uint8_t html[] = "<b>selection</b>";
+    CHECK(switchblade_mac_clipboard_sync(42u));
+    for (int i = 0; i < 2; i++) {
+        CHECK(switchblade_mac_write_clipboard(42u, text, sizeof(text) - 1));
+        (void)clip_listener_wndproc(g_fake_listener_hwnd, WM_CLIPBOARDUPDATE, 0u, 0);
+        CHECK(g_fake_post_event_calls == i + 1);
+        CHECK(switchblade_mac_clipboard_poll(42u, buf, sizeof(buf)) == sizeof(text) - 1);
+        CHECK(!memcmp(buf, text, sizeof(text)));
+        CHECK(!switchblade_mac_clipboard_poll(42u, buf, sizeof(buf)));
+        CHECK(switchblade_mac_clipboard_source(42u, buf, sizeof(buf)));
+        CHECK(!strcmp((const char *)buf, "Switchblade.exe\tSwitchblade"));
+    }
+    CHECK(switchblade_mac_write_clipboard_rich(42u, text, sizeof(text) - 1, NULL, 0, html, sizeof(html) - 1));
+    CHECK(switchblade_mac_clipboard_poll(42u, buf, sizeof(buf)) == sizeof(text) - 1);
+    CHECK(switchblade_mac_clipboard_read_rich(42u, 1, buf, sizeof(buf)) == sizeof(html) - 1);
+    CHECK(!memcmp(buf, html, sizeof(html) - 1));
+
+    // Resuming history syncs past copies made while paused.
+    CHECK(switchblade_mac_write_clipboard(42u, text, sizeof(text) - 1));
+    CHECK(switchblade_mac_clipboard_sync(42u));
+    CHECK(!switchblade_mac_clipboard_poll(42u, buf, sizeof(buf)));
+    CHECK(switchblade_mac_clipboard_set_secret(text, sizeof(text) - 1));
+    CHECK(!switchblade_mac_clipboard_poll(42u, buf, sizeof(buf)));
+
+    // A closed paste target lets us inspect the staged data without dispatching input.
+    g_fake_has_prev_window = 1;
+    CHECK(!switchblade_mac_ax_paste_back(42u, text, sizeof(text) - 1, 0));
+    CHECK(fake_text_equals(L"selection"));
+    CHECK(clip_seen_seq() == g_fake_seq);
+    CHECK(!switchblade_mac_clipboard_poll(42u, buf, sizeof(buf)));
+    CHECK(!switchblade_mac_ax_paste_back_rich(42u, text, sizeof(text) - 1, NULL, 0, html, sizeof(html) - 1));
+    CHECK(fake_IsClipboardFormatAvailable(clip_rich_format(1)));
+    CHECK(!switchblade_mac_clipboard_poll(42u, buf, sizeof(buf)));
 }
 
 static void test_recopy_after_delete_and_other_kind(void) {
@@ -1182,6 +1223,7 @@ int main(void) {
     test_open_backoff_busy_and_toctou();
     test_secret_markers_and_owner_hwnd();
     test_write_normalizes_lf_to_crlf();
+    test_explicit_copy_reaches_history_once();
     test_image_poll_busy_toctou_and_private_write();
     test_mixed_clipboard();
     test_copied_image_file();

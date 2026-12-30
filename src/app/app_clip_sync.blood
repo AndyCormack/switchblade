@@ -110,6 +110,15 @@ priv fn app_set_clip_recording(mut st: LauncherState, host: HostHandle, on: bool
     host_clipboard_watch(host, on)
 }
 
+/// Copying a history row already promoted it with its original source and rich text.
+/// CF_UNICODETEXT may have expanded the row's bare line feeds to CRLF.
+priv fn clip_is_promoted_copy(st: LauncherState, bundle: str, name: str, text: str) -> bool {
+    if !st.platform.is_windows() || st.clipboard.items.len() == 0 || st.clipboard.items[0].kind is ClipKind.Image { return false }
+    if !app_path_is_self(bundle, name) { return false }
+    let top = st.clipboard.items[0].text
+    top == text || (text.contains("\r\n") && top.contains("\n") && text.replace("\r\n", "\n") == top.replace("\r\n", "\n"))
+}
+
 priv fn app_poll_clipboard(mut st: LauncherState, host: HostHandle, mut clip_buf: [u8]) needs { AppServices, std.sys.Fs, std.sys.Clock } {
     if !st.clipboard.recording { return () }
     let keep = app_selected_clip_id(st)
@@ -120,7 +129,7 @@ priv fn app_poll_clipboard(mut st: LauncherState, host: HostHandle, mut clip_buf
         if clip_should_skip_source(st.overrides, sb, sn) || clip_should_skip_text(st.overrides, text) {
             return ()
         }
-        text_recorded = ClipboardHistory.record(mut st.clipboard, text, now_epoch_s())
+        text_recorded = !clip_is_promoted_copy(st, sb, sn, text) && ClipboardHistory.record(mut st.clipboard, text, now_epoch_s())
         if text_recorded {
             clip_set_top_source(mut st.clipboard, sb, sn)
             // The rich version may embed the image. Keep the companion entry plain.
