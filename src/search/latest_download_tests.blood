@@ -79,7 +79,7 @@ test "xdg_parse_download_dir handles localized, escaped, absolute, and disabled 
     assert xdg_parse_download_dir("XDG_DOWNLOAD_DIR=\"\u{24}HOME\"\n", home) is .None
 }
 
-test "Linux Copy and Open Latest Download honor XDG_DOWNLOAD_DIR and user-dirs.dirs" {
+test "Linux Copy and Open Latest Download use the localized user-dirs.dirs folder" {
     provide { std.sys.Host, std.os.Libc, AppTest } {
         let home = std.os.temp_dir("/tmp", "sb_ld_xdg")?
         defer { let _ = std.sys.Fs.remove_tree(home) ?? () }
@@ -106,29 +106,40 @@ test "Linux Copy and Open Latest Download honor XDG_DOWNLOAD_DIR and user-dirs.d
         app_run_system_action(mut st, mut vs, host, SystemAction.OpenLatestDownload, 2000)
         assert !st.visible && st.overlay.toast == ""
 
-        // Relative XDG_CONFIG_HOME is ignored per XDG spec; absolute XDG_CONFIG_HOME overrides ~/.config.
+        // A relative XDG_CONFIG_HOME leaves ~/.config in use.
         assert linux_downloads_dir(home, "relative/cfg", "") == "$home/T\u{e9}l\u{e9}chargements"
+    }
+}
+
+test "Linux download directory overrides require absolute XDG paths and select the right file" {
+    provide { std.sys.MemFs } {
+        let home = "/home/demo"
+        std.sys.Fs.make_dir_all("$home/.config")?
+        std.sys.Fs.write("$home/.config/user-dirs.dirs", std.bytes.of_str("XDG_DOWNLOAD_DIR=\"/other\"\n"))?
+
         let custom_cfg = "$home/custom-cfg"
         let custom_dl = "$home/CustomDl"
         std.sys.Fs.make_dir_all(custom_cfg)?
         std.sys.Fs.make_dir_all(custom_dl)?
         std.sys.Fs.write("$custom_cfg/user-dirs.dirs", std.bytes.of_str("XDG_DOWNLOAD_DIR=\"$custom_dl\"\n"))?
         std.sys.Fs.write("$custom_dl/report.pdf", std.bytes.of_str("ok"))?
-        st.rt.xdg_config_home = custom_cfg.clone()
-        app_run_system_action(mut st, mut vs, host, SystemAction.CopyLatestDownload, 3000)
-        assert st.overlay.toast == "Copied report.pdf"
+        let rt = HostRuntimeState { xdg_config_home: custom_cfg.clone() }
+        let configured = resolve_downloads_dir(Platform.Linux, home, rt)
+        assert configured == custom_dl
+        assert latest_download_in_dir(configured) is .Some((_, "report.pdf"))
 
         // Absolute XDG_DOWNLOAD_DIR overrides user-dirs.dirs; relative values are ignored.
         let env_dl = "$home/EnvDl"
         std.sys.Fs.make_dir_all(env_dl)?
         std.sys.Fs.write("$env_dl/override.txt", std.bytes.of_str("env"))?
-        st.rt.xdg_download_dir = "relative/dl"
-        assert resolve_downloads_dir(st.platform, home, st.rt) == custom_dl
-        st.rt.xdg_download_dir = env_dl.clone()
-        app_run_system_action(mut st, mut vs, host, SystemAction.CopyLatestDownload, 4000)
-        assert st.overlay.toast == "Copied override.txt"
+        rt.xdg_download_dir = "relative/dl"
+        assert resolve_downloads_dir(Platform.Linux, home, rt) == custom_dl
+        rt.xdg_download_dir = env_dl.clone()
+        let overridden = resolve_downloads_dir(Platform.Linux, home, rt)
+        assert overridden == env_dl
+        assert latest_download_in_dir(overridden) is .Some((_, "override.txt"))
 
         // macOS keeps using ~/Downloads even when user-dirs.dirs is present.
-        assert resolve_downloads_dir(Platform.MacOS, home, st.rt) == "$home/Downloads"
+        assert resolve_downloads_dir(Platform.MacOS, home, rt) == "$home/Downloads"
     }
 }
