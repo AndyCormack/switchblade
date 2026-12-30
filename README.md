@@ -44,7 +44,7 @@ Linux needs glibc 2.38 or newer (`getconf GNU_LIBC_VERSION`). Make the AppImage 
 ## Windows fork
 
 On a managed Windows PC, run `./build.ps1 -InstallHook` once in PowerShell 7.
-This installs a local Git hook for `origin/windows-snippets`. A push of the
+This installs a local Git hook for `origin/dev`. A push of the
 checked-out commit waits for the shared build queue, builds the pushed source
 and updates `~/Dropbox/Windows/Programs/Switchblade`. Fetches and commits alone
 do nothing. Reinstall the hook if `scripts/reference-transaction` changes.

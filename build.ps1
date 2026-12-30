@@ -125,7 +125,7 @@ function Remove-BuildFolder($path) {
     Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction SilentlyContinue
 }
 
-$tracking = 'refs/remotes/origin/windows-snippets'
+$tracking = 'refs/remotes/origin/dev'
 $work = Join-Path $PSScriptRoot '.build'
 $target = Join-Path $HOME 'Dropbox\Windows\Programs\Switchblade'
 $source = Join-Path $work "source-$([guid]::NewGuid())"
@@ -156,7 +156,7 @@ try {
     $logging = $true
     if (!$Commit) { $Commit = git rev-parse HEAD }
     if ($Deploy -and (git rev-parse $tracking) -ne $Commit) {
-        throw 'Deploy only the current pushed windows-snippets commit.'
+        throw 'Deploy only the current pushed dev commit.'
     }
 
     $tag = git describe --tags --abbrev=0 --match 'v[0-9]*' $Commit

@@ -74,7 +74,7 @@ env:
 
 jobs:
   plan:
-    if: github.ref == 'refs/heads/dev'
+    if: github.repository == 'anomalyco/switchblade' && github.ref == 'refs/heads/dev'
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.plan.outputs.version }}

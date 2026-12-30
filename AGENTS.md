@@ -2,6 +2,10 @@
 
 A native launcher for macOS arm64, Linux x86_64 and Windows 11 x64, written in **Blood**. `scripts/toolchain.sh` pins the compiler. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) maps the code: read it before moving things between packages.
 
+## Working branch
+
+Use `dev` as the main working branch for this fork. Base new work on `dev` and merge completed work back into it. Pushing the checked-out commit to `origin/dev` on the build PC rebuilds and restarts the local Windows app.
+
 ## Upstream contributions
 
 Keep changes on this fork by default. Only prepare or submit an upstream contribution when the user explicitly says it's worth doing for that change. If a PR is blocked, don't open an issue instead unless the user asks. This doesn't restrict pulling upstream changes into the fork.
@@ -93,7 +97,7 @@ When the user requests an upstream issue, use the `blood-feedback` label and inc
 
 ## Before a PR
 
-For an explicitly requested upstream PR, target `dev`. Never push to `dev` or `production`, and never merge without being asked.
+For an explicitly requested upstream PR, target `dev`. Never push to `upstream/dev` or `production`. Only merge when asked.
 
 1. `./scripts/test.sh` passes.
 2. `./scripts/build.sh` finishes with no lint, Clang or Metal warnings.
