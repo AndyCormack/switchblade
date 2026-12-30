@@ -239,8 +239,8 @@ test "spatial spine and split-pane margin invariants hold across Clipboard, Snip
     assert ql_card.x == SPLIT_DETAIL_X && ql_card.right() == right_spine
 
     assert clip_chip_rect(0).x == SPINE_X && CLIP_CHIP_Y >= HEADER_H
-    assert hit_test_clip_row(SPLIT_ROW_RIGHT - 1.0, CLIP_LIST_TOP + 10.0, 0.0, 5) == Option<u64>.Some(0)
-    assert hit_test_clip_row(SPLIT_ROW_RIGHT + 1.0, CLIP_LIST_TOP + 10.0, 0.0, 5) is .None
+    assert hit_test_clip_row(SPLIT_ROW_RIGHT - 1.0, CLIP_LIST_TOP + 10.0, 0.0, clip_list_viewport(5)) == Option<u64>.Some(0)
+    assert hit_test_clip_row(SPLIT_ROW_RIGHT + 1.0, CLIP_LIST_TOP + 10.0, 0.0, clip_list_viewport(5)) is .None
 
     let meta_vs = LauncherViewState.new()
     vm_emit_clip_meta_row(mut meta_vs, 320.0, "Type", "Code", vt_full())

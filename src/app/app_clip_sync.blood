@@ -122,6 +122,9 @@ priv fn clip_is_promoted_copy(st: LauncherState, bundle: str, name: str, text: s
 priv fn app_poll_clipboard(mut st: LauncherState, host: HostHandle, mut clip_buf: [u8]) needs { AppServices, std.sys.Fs, std.sys.Clock } {
     if !st.clipboard.recording { return () }
     let keep = app_selected_clip_id(st)
+    // The clipboard notification can arrive before the deferred refresh on opening.
+    let follow_recent = st.panel.pending_summon_refresh && st.mode is ViewMode.Clipboard &&
+        !st.overlay.paste_deck.open && st.selected == clip_first_recent(st.clipboard, st.input.clip_indices)
     let text_recorded = false
     let poll_image = true
     if host_poll_clipboard_into(host, mut clip_buf) is .Some(text) {
@@ -140,7 +143,10 @@ priv fn app_poll_clipboard(mut st: LauncherState, host: HostHandle, mut clip_buf
     // Each insert moves its entry to the front. Publish both changes together, image first.
     let image_recorded = poll_image && app_poll_clipboard_image(mut st, host)
     if text_recorded && !image_recorded { app_clip_capture_rich(mut st, host) }
-    if text_recorded || image_recorded { app_after_clip_recorded(mut st, keep) }
+    if text_recorded || image_recorded {
+        app_after_clip_recorded(mut st, keep)
+        if follow_recent { app_focus_recent_clip(mut st) }
+    }
 }
 
 priv fn app_poll_clipboard_image(mut st: LauncherState, host: HostHandle) -> bool needs { AppServices, std.sys.Fs, std.sys.Clock } {

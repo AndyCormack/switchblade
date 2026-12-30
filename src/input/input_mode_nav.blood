@@ -56,7 +56,7 @@ priv fn app_handle_mode_nav(mut st: LauncherState, mut vs: LauncherViewState, ho
                 }
                 app_exec_clip_action(mut st, host, act, now_ns)
             } else {
-                app_step_list(mut st, mut vs, clip_list_viewport(st.input.clip_indices.len()), key, mods, now_ns)
+                app_step_list(mut st, mut vs, clip_viewport_for(st), key, mods, now_ns)
             }
         }
         ViewMode.Processes => {

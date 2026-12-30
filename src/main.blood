@@ -191,7 +191,7 @@ priv fn app_hit_mode_row(st: LauncherState, px: f32, py: f32) -> Option<u64> {
         ViewMode.Emoji => if st.overlay.combo_ed.open { .None } else {
             hit_test_emoji_tile_sectioned(px, py, st.scroll_y, st.catalog.emoji_hits.len(), emoji_draft_active(st), emoji_sections(st))
         }
-        ViewMode.Clipboard => if st.overlay.paste_deck.open { .None } else { hit_test_clip_row(px, py, st.scroll_y, st.input.clip_indices.len()) }
+        ViewMode.Clipboard => if st.overlay.paste_deck.open { .None } else { hit_test_clip_row(px, py, st.scroll_y, clip_viewport_for(st)) }
         ViewMode.Schedule => hit_test_list_row(sched_viewport(st.live.schedule), px, py, st.scroll_y)
         ViewMode.Root => if st.overlay.dev_inspect.open { app_hit_dev_inspect_row(st, px, py) } else if screenshots_is_grid(st) { hit_test_screenshot_tile(px, py, st.scroll_y, st.rows.len()) } else { hit_test_list_row(root_viewport(st), px, py, st.scroll_y) }
         ViewMode.Widgets => hit_test_widget_row(px, py, st.scroll_y, widget_row_count(st))
@@ -629,7 +629,6 @@ priv fn app_pump_frame(host: HostHandle, mut st: LauncherState, mut vs: Launcher
         }
     }
     if !showing && !st.should_quit && st.visible && st.panel.pending_summon_refresh {
-        st.panel.pending_summon_refresh = false
         let refresh = std.sys.Clock.now()
         app_post_summon_refresh(mut st, mut vs, host, mut clip_buf, latest_t)
         app_oc_tick(mut st, host, latest_t)

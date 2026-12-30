@@ -68,7 +68,7 @@ priv fn sim_clip_frame(mut st: LauncherState, mut vs: LauncherViewState, now: u6
             if el.selected != (total == st.selected) { return "clip highlight" }
             if !el.offscreen {
                 let r = el.rect
-                let hit = hit_test_clip_row(r.x + r.w * 0.5, r.y + r.h * 0.5, st.scroll_y, count)
+                let hit = hit_test_clip_row(r.x + r.w * 0.5, r.y + r.h * 0.5, st.scroll_y, clip_viewport_for(st))
                 if hit != Option<u64>.Some(total) { return "clip hit" }
                 visible += 1
             }
@@ -152,7 +152,7 @@ priv fn sim_clipboard(trace: str) -> str needs { AppServices, std.sys.Fs, std.sy
             let idx = st.input.clip_indices[row]
             if idx >= st.clipboard.items.len() || st.clipboard.items[idx].id != order[row] { return "clip order" }
         }
-        let lv = clip_list_viewport(order.len())
+        let lv = clip_viewport_for(st)
         if st.scroll_y != lv.clamp(st.scroll_y) { return "clip scroll" }
     }
     ""

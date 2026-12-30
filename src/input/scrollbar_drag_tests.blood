@@ -210,7 +210,7 @@ test "Settings main list and Clipboard split list scrollbars drag cleanly" {
             let _ = clip_record_text(mut cst.clipboard, "demo item $i", MOTION_NOW_S - i.to_i64())
         }
         app_refresh_results(mut cst, mut cvs, host)
-        let clv = clip_list_viewport(cst.input.clip_indices.len())
+        let clv = clip_viewport_for(cst)
         assert clv.overflows()
         cst.input.scroll_last_ns = t0
         sb_render(mut cvs, cst, t0)

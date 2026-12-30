@@ -1,0 +1,99 @@
+namespace switchblade
+
+priv fn clip_section_fixture(pins: u64, recent: u64) -> LauncherState {
+    let st = test_launcher(.Root, true)
+    st.platform = Platform.Windows
+    st.clipboard = ClipboardHistory.new()
+    st.clipboard.retention = .Forever
+    ClipboardHistory.set_recording(mut st.clipboard, true)
+    for i: u64 in 0..(pins + recent) {
+        assert ClipboardHistory.record(mut st.clipboard, "Item $i", SNAP_NOW_S + i.to_i64())
+        st.clipboard.items[0].pinned = i < pins
+    }
+    st
+}
+
+test "Clipboard opens and resumes centered on the newest unpinned item" {
+    provide { std.sys.Host, AppTest } {
+        let st = clip_section_fixture(12, 20)
+        let vs = LauncherViewState.new()
+        let host = HostHandle { raw: 0 }
+        app_enter_mode(mut st, mut vs, host, .Clipboard)
+        let lv = clip_viewport_for(st)
+        assert lv.sections.len() == 2
+        assert st.selected == 12 && st.input.clip_indices[st.selected] == 0
+        let y = lv.row_y(st.scroll_y, 12) + ROW_H * 0.5
+        let center = lv.top + lv.h * 0.5
+        assert y >= center - 0.5 && y <= center + 0.5
+        assert hit_test_clip_row(SPINE_X, y, st.scroll_y, lv) == Option<u64>.Some(12)
+        let header = lv.header_y(st.scroll_y, 1)
+        assert hit_test_clip_row(SPINE_X, header - SECTION_GAP_H * 0.5, st.scroll_y, lv) is .None
+        assert hit_test_clip_row(SPINE_X, header + SECTION_HEADER_H * 0.5, st.scroll_y, lv) is .None
+        let scroll = st.scroll_y
+        app_handle_key(mut st, mut vs, host, KEY_UP, 0, 100)
+        assert st.selected == 11
+        st.visible = false
+        st.panel.last_hidden_ns = std.sys.Clock.now()
+        app_summon(mut st, mut vs, host, std.sys.Clock.now())
+        assert st.mode is ViewMode.Clipboard && st.selected == 12 && st.scroll_y == scroll
+    }
+}
+
+test "Clipboard follows a late copy on opening and keeps the selected item while browsing" {
+    provide { std.sys.Host, ClipboardSimStore, AppTest } { provide { Clipboard.Sim } {
+        let st = clip_section_fixture(2, 9)
+        let host = HostHandle { raw: 0 }
+        let vs = LauncherViewState.new()
+        let raw = std.bytes.Bytes.zeroed(256)
+        let buf: [u8] = raw.slice_mut(0, 256)
+        app_enter_mode(mut st, mut vs, host, .Clipboard)
+        st.panel.pending_summon_refresh = true
+        ClipboardSimControl.push_poll_text("just copied")
+        app_poll_clipboard(mut st, host, mut buf)
+        assert st.selected == 2 && st.clipboard.items[st.input.clip_indices[2]].text == "just copied"
+        let keep = app_selected_clip_id(st)
+        st.panel.pending_summon_refresh = false
+        ClipboardSimControl.push_poll_text("later")
+        app_poll_clipboard(mut st, host, mut buf)
+        assert st.selected == 3 && app_selected_clip_id(st) == keep
+    } }
+}
+
+test "Clipboard clamps opening scroll and skips empty sections" {
+    provide { std.sys.Host, AppTest } {
+        let vs = LauncherViewState.new()
+        let host = HostHandle { raw: 0 }
+        for n: u64 in [0u64, 1, 15] {
+            let st = clip_section_fixture(n, 0)
+            app_enter_mode(mut st, mut vs, host, .Clipboard)
+            assert st.selected == 0 && st.scroll_y == 0.0 && clip_viewport_for(st).sections.len() == 0
+        }
+        let last = clip_section_fixture(16, 1)
+        app_enter_mode(mut last, mut vs, host, .Clipboard)
+        assert last.selected == 16 && last.scroll_y == clip_viewport_for(last).max_scroll()
+        let few = clip_section_fixture(1, 18)
+        app_enter_mode(mut few, mut vs, host, .Clipboard)
+        assert few.selected == 1 && few.scroll_y == 0.0
+    }
+}
+
+test "Clipboard Ctrl+P follows the selected item across the divider and back" {
+    provide { std.sys.Host, AppTest } {
+        let st = clip_section_fixture(0, 14)
+        let vs = LauncherViewState.new()
+        let host = HostHandle { raw: 0 }
+        app_enter_mode(mut st, mut vs, host, .Clipboard)
+        assert st.selected == 0 && st.scroll_y == 0.0
+        app_handle_key(mut st, mut vs, host, KEY_DOWN, 0, 100)
+        let id = app_selected_clip_id(st)
+        app_handle_key(mut st, mut vs, host, 'p', MOD_CMD, 200)
+        assert st.selected == 0 && app_selected_clip_id(st) == id
+        assert clip_viewport_for(st).sections.len() == 2
+        assert app_handle_footer_hint_click(mut st, mut vs, host, "Unpin", 300)
+        assert st.selected == 1 && app_selected_clip_id(st) == id
+        assert clip_viewport_for(st).sections.len() == 0
+        assert app_handle_footer_hint_click(mut st, mut vs, host, "Pin", 400)
+        assert st.selected == 0 && app_selected_clip_id(st) == id
+        assert clip_viewport_for(st).sections.len() == 2
+    }
+}

@@ -59,9 +59,29 @@ priv fn clip_list_viewport(count: u64) -> ListViewport {
 }
 
 
-/// Hit-test a row in the left list column of Clipboard History v2.
-priv fn hit_test_clip_row(px: f32, py: f32, scroll_y: f32, row_count: u64) -> Option<u64> {
-    hit_test_split_list_row(clip_list_viewport(row_count), SPLIT_ROW_RIGHT, px, py, scroll_y)
+@budget(max_heap_allocs: 0)
+priv fn clip_first_recent(history: ClipboardHistory, indices: Vec<u64>) -> u64 {
+    for row: u64 in 0..indices.len() {
+        if !history.items[indices[row]].pinned { return row }
+    }
+    0
+}
+
+priv fn clip_results_viewport(history: ClipboardHistory, indices: Vec<u64>) -> ListViewport {
+    let recent = clip_first_recent(history, indices)
+    if recent == 0 { return clip_list_viewport(indices.len()) }
+    ListViewport.standard_ex(CLIP_LIST_TOP, indices.len(), sections: [
+        ListSection { start_row: 0, title: "Pinned" },
+        ListSection { start_row: recent, title: "Recent" },
+    ])
+}
+
+priv fn clip_viewport_for(st: LauncherState) -> ListViewport {
+    clip_results_viewport(st.clipboard, st.input.clip_indices)
+}
+
+priv fn hit_test_clip_row(px: f32, py: f32, scroll_y: f32, lv: ListViewport) -> Option<u64> {
+    hit_test_split_list_row(lv, SPLIT_ROW_RIGHT, px, py, scroll_y)
 }
 
 
@@ -326,6 +346,7 @@ priv fn vm_emit_clip_flip_frame(
 ) needs { TextMeasure } {
     view_emit_split_divider(mut vs, lv.top, full_clip)
     let list_clip = lv.ink_clip(vs, scroll_y, CLIP_SPLIT_X - 4.0)
+    view_emit_split_sections(mut vs, lv, scroll_y, list_clip)
     let cnt = clip_indices.len()
     let hero: u64 = match vs.row_flip.hero_idx {
         .Some(h) => h
@@ -413,7 +434,12 @@ priv fn render_clipboard_view(
         }
         view_emit_empty_state(mut vs, es, full_clip)
     } else {
-        let lv = clip_list_viewport(cnt)
+        let lv = clip_results_viewport(history, clip_indices)
+        if lv.sections.len() > 1 {
+            let y = lv.header_y(scroll_y, 1) - SECTION_GAP_H * 0.5
+            let rule = ui.Rect.new(SPINE_X, y, SPLIT_CONTENT_RIGHT - SPINE_X, RULE_W)
+            view_fill(mut vs, rule, lv.ink_clip(vs, scroll_y, CLIP_SPLIT_X - 4.0), 0.0, view_glass_themed(vs.th, GlassTone.Hairline))
+        }
         if flip_moving {
             vm_emit_clip_flip_frame(mut vs, history, cat, clip_indices, lv, scroll_y, flip_f, selected, glass, actions.open, options.headless, full_clip)
         } else {
@@ -442,7 +468,8 @@ priv fn render_clipboard_view(
     } else if sel_is_img {
         [FooterHint { label: if options.platform.is_windows() { "Preview" } else { "Quick Look" }, keys: ["⌘", "Y"] }, copy_hint, paste_hint, footer_actions_hint()]
     } else {
-        [copy_hint, paste_hint, footer_actions_hint()]
+        let pin_label = if selected < cnt && history.items[clip_indices[selected]].pinned { "Unpin" } else { "Pin" }
+        [FooterHint { label: pin_label, keys: ["⌘", "P"] }, copy_hint, paste_hint, footer_actions_hint()]
     }
     view_emit_footer(mut vs, FooterLeft { symbol: "doc.on.clipboard", label: "Clipboard" }, toast, hints, full_clip)
     flip_moving

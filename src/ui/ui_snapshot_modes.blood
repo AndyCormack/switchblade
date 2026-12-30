@@ -235,7 +235,7 @@ priv fn ui_emit_mode_elements(
                     selected: st.input.clip_filter == cf,
                 })
             }
-            let lv = clip_list_viewport(st.input.clip_indices.len())
+            let lv = clip_viewport_for(st)
             for i: u64 in 0..st.input.clip_indices.len() {
                 let item = st.clipboard.items[st.input.clip_indices[i]]
                 let rect = ui_lv_row_rect(lv, st.scroll_y, i, SPLIT_ROW_W)

@@ -20,9 +20,15 @@ pub enum CameraSnapMode {
     SaveAndCopy,
 }
 
+priv fn app_focus_recent_clip(mut st: LauncherState) {
+    let lv = clip_viewport_for(st)
+    st.selected = clip_first_recent(st.clipboard, st.input.clip_indices)
+    st.scroll_y = lv.clamp(lv.row_top(st.selected) + (lv.row_h - lv.h) * 0.5)
+}
+
 /// Clipboard keeps its selection crisp in view after the list under it changed.
 priv fn app_reveal_clip_selection(mut st: LauncherState) {
-    st.scroll_y = clip_list_viewport(st.input.clip_indices.len()).reveal(st.scroll_y, st.selected)
+    st.scroll_y = clip_viewport_for(st).reveal(st.scroll_y, st.selected)
 }
 
 priv fn app_copy_to_clipboard(mut st: LauncherState, host: HostHandle, text: str, msg: str, now_ns: u64) needs { Clipboard } {
@@ -396,7 +402,9 @@ priv fn app_enter_mode(mut st: LauncherState, mut vs: LauncherViewState, host: H
         }
     }
     app_back_finish_enter(mut st, mut vs, host)
-    if st.mode is ViewMode.Timers {
+    if st.mode is ViewMode.Clipboard {
+        app_focus_recent_clip(mut st)
+    } else if st.mode is ViewMode.Timers {
         st.selected = st.live.timers.selected
         st.scroll_y = timers_reveal_scroll(0.0, st.live.timers.items.len(), st.live.timers.selected)
     }

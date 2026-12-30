@@ -24,7 +24,7 @@ priv fn app_toggle_clip_pin(mut st: LauncherState, mut vs: LauncherViewState, ho
     let was_pin = st.clipboard.items[ci].pinned
     let animate = !st.panel.reduced_motion
     let snap = if animate {
-        capture_clip_flip(clip_list_viewport(st.input.clip_indices.len()), st.clipboard, st.input.clip_indices, st.scroll_y, vs.row_flip, now_ns)
+        capture_clip_flip(clip_viewport_for(st), st.clipboard, st.input.clip_indices, st.scroll_y, vs.row_flip, now_ns)
     } else {
         FlipSnapshot {}
     }
@@ -32,7 +32,7 @@ priv fn app_toggle_clip_pin(mut st: LauncherState, mut vs: LauncherViewState, ho
     if ClipboardHistory.is_pinned(st.clipboard, cid) == was_pin { return () }
     if animate {
         let hero = clip_flip_hero(st.clipboard, st.input.clip_indices, cid)
-        vs.row_flip = start_clip_flip(snap, clip_list_viewport(st.input.clip_indices.len()), st.clipboard, st.input.clip_indices, st.scroll_y, hero, now_ns)
+        vs.row_flip = start_clip_flip(snap, clip_viewport_for(st), st.clipboard, st.input.clip_indices, st.scroll_y, hero, now_ns)
     } else {
         vs.row_flip = RootRowFlip {}
     }

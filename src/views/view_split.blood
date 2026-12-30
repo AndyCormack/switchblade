@@ -22,6 +22,15 @@ priv fn view_emit_split_rule(mut vs: LauncherViewState, rule: ui.Rect, clip: ui.
     view_gradient(mut vs, foot, clip, LAYER_BASE, 0.0, ink, clear, true, 0.0, 0.0)
 }
 
+priv fn view_emit_split_sections(mut vs: LauncherViewState, lv: ListViewport, scroll_y: f32, list_clip: ui.Rect) {
+    for s: u64 in 0..lv.sections.len() {
+        let hy = lv.header_y(scroll_y, s)
+        if hy + SECTION_HEADER_H > list_clip.y && hy < list_clip.bottom() {
+            view_text(mut vs, ui.Rect { x: SPINE_X, y: hy + 5.0, w: SPLIT_CONTENT_RIGHT - SPINE_X, h: 16.0 }, list_clip, lv.sections[s].title, size: TYPE_CHIP, weight: 1, ink: Ink.Faint)
+        }
+    }
+}
+
 /// Shared left-column split-pane list frame: vertical divider rule at `CLIP_SPLIT_X`, scroll clip
 /// `0 .. CLIP_SPLIT_X - 4.0`, optional section headers, row selection/hover pills (`SPLIT_ROW_W`),
 /// per-row content callback, and overlay scrollbar at `CLIP_SPLIT_X - SCROLLBAR_X_INSET`.
@@ -38,12 +47,7 @@ priv fn view_emit_split_frame(
 ) {
     view_emit_split_divider(mut vs, lv.top, full_clip)
     let list_clip = lv.ink_clip(vs, scroll_y, CLIP_SPLIT_X - 4.0)
-    for s: u64 in 0..lv.sections.len() {
-        let hy = lv.header_y(scroll_y, s)
-        if hy + SECTION_HEADER_H > list_clip.y && hy < list_clip.bottom() {
-            view_text(mut vs, ui.Rect { x: SPINE_X, y: hy + 5.0, w: SPLIT_CONTENT_RIGHT - SPINE_X, h: 16.0 }, list_clip, lv.sections[s].title, size: TYPE_CHIP, weight: 1, ink: Ink.Faint)
-        }
-    }
+    view_emit_split_sections(mut vs, lv, scroll_y, list_clip)
     for row_i: u64 in lv.first_painted_row(scroll_y, list_clip)..lv.end_row(scroll_y) {
         let ry = lv.row_y(scroll_y, row_i)
         let is_sel = row_i == selected

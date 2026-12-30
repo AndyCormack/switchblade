@@ -61,6 +61,7 @@ priv fn footer_hint_key(mode: ViewMode, label: str) -> (u32, u32) {
             _ => (KEY_RETURN, 0)
         }
         ViewMode.Clipboard => match label {
+            "Pin" | "Unpin" => ('p', MOD_CMD)
             "Paste Next" => (KEY_RETURN, MOD_SHIFT)
             "Stack" => (KEY_RETURN, MOD_ALT)
             "Quick Look" | "Preview" => ('y', MOD_CMD)
@@ -405,7 +406,7 @@ priv fn app_handle_mouse_down(mut st: LauncherState, mut vs: LauncherViewState, 
                     app_open_actions(mut st, host)
                 } else if st.selected < st.input.clip_indices.len() && st.clipboard.items[st.input.clip_indices[st.selected]].kind is ClipKind.Image && ui.Rect.contains(clip_preview_card_rect(true), px, py) {
                     app_exec_clip_action(mut st, host, RowActionKind.QuickLook, now_ns)
-                } else if hit_test_clip_row(px, py, st.scroll_y, st.input.clip_indices.len()) is .Some(row_i) {
+                } else if hit_test_clip_row(px, py, st.scroll_y, clip_viewport_for(st)) is .Some(row_i) {
                     st.selected = row_i
                     app_exec_clip_action(mut st, host, RowActionKind.PasteClip, now_ns)
                 }

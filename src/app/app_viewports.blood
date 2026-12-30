@@ -20,7 +20,7 @@ priv fn app_mode_list_info(st: LauncherState) -> Option<ModeListInfo> {
         ViewMode.Root => mode_list(root_viewport(st), root_visible_count(st))
         ViewMode.Widgets => { let n = widget_row_count(st); mode_list(widgets_list_viewport(n), n) }
         ViewMode.Processes => mode_list(root_list_viewport(st.live.proc_indices.len()), st.live.proc_indices.len())
-        ViewMode.Clipboard => if st.overlay.paste_deck.open { .None } else { mode_list(clip_list_viewport(st.input.clip_indices.len()), st.input.clip_indices.len()) }
+        ViewMode.Clipboard => if st.overlay.paste_deck.open { .None } else { mode_list(clip_viewport_for(st), st.input.clip_indices.len()) }
         ViewMode.Schedule => mode_list(sched_viewport(st.live.schedule), st.live.schedule.rows.len())
         ViewMode.Emoji => if st.overlay.combo_ed.open { .None } else { mode_list(emoji_viewport_for(st), st.catalog.emoji_hits.len()) }
         ViewMode.Audio => mode_list(audio_viewport(st.live.audio, st.query), st.live.audio.filtered.len())
