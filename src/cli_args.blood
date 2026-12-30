@@ -125,7 +125,7 @@ proofs (synthetic data only):
   --headless-monitor NAME      demo System Monitor: spikes, dense, desktop or empty
   --headless-query TEXT        type TEXT first
   --headless-downs N           press Down N times
-  --headless-pin               then press Cmd-P (pin or unpin the selected row)
+  --headless-pin               toggle the selected row's pin with the mode's shortcut
   --headless-ticks N           render N 120 Hz frames before the capture (default 36)
   --headless-actions           open the Cmd-K actions menu
   --headless-actions-query T   open it and type T

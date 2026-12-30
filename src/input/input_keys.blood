@@ -494,6 +494,8 @@ priv fn app_handle_key(mut st: LauncherState, mut vs: LauncherViewState, host: H
         app_handle_camera_key(mut st, mut vs, host, key, m.cmd, now_ns)
     } else if st.mode is ViewMode.Clipboard && st.overlay.paste_deck.open {
         app_handle_paste_deck_key(mut st, mut vs, host, key, mods, now_ns)
+    } else if st.mode is ViewMode.Clipboard && m.only_cmd() && key == clip_pin_key() {
+        if !is_repeat { app_toggle_clip_pin(mut st, mut vs, host, now_ns) }
     } else if m.only_cmd() && key == 'd' && st.mode is ViewMode.Clipboard {
         app_open_paste_deck(mut st, mut vs, host, false, now_ns)
     } else if st.mode is ViewMode.Uninstall {

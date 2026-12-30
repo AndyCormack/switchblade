@@ -2,6 +2,15 @@
 /// This Clip (#182) take from a clip.
 namespace switchblade
 
+@budget(max_heap_allocs: 0)
+priv fn clip_pin_key() -> u32 {
+    if std.os.windows() { '.' } else { 'p' }
+}
+
+priv fn clip_pin_keycap() -> str {
+    if clip_pin_key() == '.' { "." } else { "P" }
+}
+
 /// Most clip text Ask AI attaches as context, in bytes.
 priv const CLIP_AI_CONTEXT_MAX: u64 = 16_384
 
@@ -34,7 +43,7 @@ priv fn build_clipboard_actions(entry: ClipEntry) -> Vec<RowAction> {
         }
     }
     act_mark_group(mut out, g_ctx)
-    out.push(act_with_divider(act_make(RowActionKind.PinClip, pin_lbl, pin_sym, "⌘P")))
+    out.push(act_with_divider(act_make(RowActionKind.PinClip, pin_lbl, pin_sym, "⌘${clip_pin_keycap()}")))
     out.push(act_with_divider(act_make(RowActionKind.DeleteClip, "Delete Entry", "trash", "⌘⌫")))
     out.push(act_make(RowActionKind.ClearClips, "Clear Unpinned", "xmark.bin", ""))
     out

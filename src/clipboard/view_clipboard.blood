@@ -469,7 +469,7 @@ priv fn render_clipboard_view(
         [FooterHint { label: if options.platform.is_windows() { "Preview" } else { "Quick Look" }, keys: ["⌘", "Y"] }, copy_hint, paste_hint, footer_actions_hint()]
     } else {
         let pin_label = if selected < cnt && history.items[clip_indices[selected]].pinned { "Unpin" } else { "Pin" }
-        [FooterHint { label: pin_label, keys: ["⌘", "P"] }, copy_hint, paste_hint, footer_actions_hint()]
+        [FooterHint { label: pin_label, keys: ["⌘", clip_pin_keycap()] }, copy_hint, paste_hint, footer_actions_hint()]
     }
     view_emit_footer(mut vs, FooterLeft { symbol: "doc.on.clipboard", label: "Clipboard" }, toast, hints, full_clip)
     flip_moving

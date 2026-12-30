@@ -77,7 +77,7 @@ test "Clipboard clamps opening scroll and skips empty sections" {
     }
 }
 
-test "Clipboard Ctrl+P follows the selected item across the divider and back" {
+test "Clipboard pin shortcut follows the selected item across the divider and back" {
     provide { std.sys.Host, AppTest } {
         let st = clip_section_fixture(0, 14)
         let vs = LauncherViewState.new()
@@ -86,7 +86,14 @@ test "Clipboard Ctrl+P follows the selected item across the divider and back" {
         assert st.selected == 0 && st.scroll_y == 0.0
         app_handle_key(mut st, mut vs, host, KEY_DOWN, 0, 100)
         let id = app_selected_clip_id(st)
-        app_handle_key(mut st, mut vs, host, 'p', MOD_CMD, 200)
+        let key: u32 = if std.os.windows() { '.' } else { 'p' }
+        if std.os.windows() {
+            app_handle_key(mut st, mut vs, host, 'p', MOD_CMD, 150)
+            app_handle_key(mut st, mut vs, host, '.', MOD_CMD | MOD_ALT, 160)
+            assert clip_viewport_for(st).sections.len() == 0
+        }
+        app_handle_key(mut st, mut vs, host, key, MOD_CMD, 200)
+        app_handle_key(mut st, mut vs, host, key, MOD_CMD | MOD_REPEAT, 210)
         assert st.selected == 0 && app_selected_clip_id(st) == id
         assert clip_viewport_for(st).sections.len() == 2
         assert app_handle_footer_hint_click(mut st, mut vs, host, "Unpin", 300)
@@ -95,5 +102,13 @@ test "Clipboard Ctrl+P follows the selected item across the divider and back" {
         assert app_handle_footer_hint_click(mut st, mut vs, host, "Pin", 400)
         assert st.selected == 0 && app_selected_clip_id(st) == id
         assert clip_viewport_for(st).sections.len() == 2
+        app_open_actions(mut st, host)
+        let shortcut = if std.os.windows() { "⌘." } else { "⌘P" }
+        assert actions_find_shortcut(st.overlay.actions, shortcut) is .Some(act) && act.kind is RowActionKind.PinClip
+        app_handle_key(mut st, mut vs, host, key, MOD_CMD, 500)
+        assert !st.overlay.actions.open && clip_viewport_for(st).sections.len() == 0
+        assert st.selected == 1 && app_selected_clip_id(st) == id
+        app_handle_text(mut st, mut vs, host, '.', 600)
+        assert st.query == "."
     }
 }

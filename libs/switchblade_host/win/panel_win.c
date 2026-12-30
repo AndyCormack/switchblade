@@ -310,7 +310,7 @@ typedef struct {
     LPWSTR *argv;
     const wchar_t *query, *filter;
     int downs, ticks, elapsed;
-    bool pin, actions;
+    bool pin, actions, clipboard;
 } Capture;
 
 static Capture capture;
@@ -338,6 +338,10 @@ static void capture_init(void) {
         else if (!wcscmp(arg, L"--headless-actions")) c.actions = true;
         else if (i + 1 < argc) {
             if (!wcscmp(arg, L"--headless-render")) { c.argv = argv; i++; }
+            else if (!wcscmp(arg, L"--headless-mode") || !wcscmp(arg, L"--mode")) {
+                const wchar_t *mode = argv[++i];
+                c.clipboard = !_wcsicmp(mode, L"clipboard") || !_wcsicmp(mode, L"clip");
+            }
             else if (!wcscmp(arg, L"--headless-query")) c.query = argv[++i];
             else if (!wcscmp(arg, L"--headless-downs")) c.downs = capture_count(argv[++i]);
             else if (!wcscmp(arg, L"--headless-ticks")) c.ticks = capture_count(argv[++i]);
@@ -566,6 +570,7 @@ uint64_t switchblade_mac_headless_step(uint64_t host) {
     }
     if (capture.pin) {
         capture.pin = false;
+        if (capture.clipboard) return blood_ui_post_event(host, SWITCHBLADE_EV_KEY, UI_MOD_CMD, '.', 47);
         return blood_ui_post_event(host, SWITCHBLADE_EV_KEY, UI_MOD_CMD, 'p', 35);
     }
     if (capture.actions) {

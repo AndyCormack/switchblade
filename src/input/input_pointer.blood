@@ -61,7 +61,7 @@ priv fn footer_hint_key(mode: ViewMode, label: str) -> (u32, u32) {
             _ => (KEY_RETURN, 0)
         }
         ViewMode.Clipboard => match label {
-            "Pin" | "Unpin" => ('p', MOD_CMD)
+            "Pin" | "Unpin" => (clip_pin_key(), MOD_CMD)
             "Paste Next" => (KEY_RETURN, MOD_SHIFT)
             "Stack" => (KEY_RETURN, MOD_ALT)
             "Quick Look" | "Preview" => ('y', MOD_CMD)

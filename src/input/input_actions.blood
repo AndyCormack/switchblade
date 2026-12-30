@@ -144,7 +144,10 @@ priv fn actions_close_dispatch(mut st: LauncherState, mut vs: LauncherViewState,
 
 priv fn app_handle_actions_key(mut st: LauncherState, mut vs: LauncherViewState, host: HostHandle, key: u32, mods: KeyMods, is_repeat: bool, now_ns: u64) needs { AppServices, std.sys.Fs, std.sys.Clock } {
     let win = st.platform.is_windows()
-    let shortcut = actions_shortcut_label(key, mods)
+    let shortcut = if st.mode is ViewMode.Clipboard && mods.only_cmd() && key == clip_pin_key() {
+        if is_repeat { return () }
+        "⌘${clip_pin_keycap()}"
+    } else { actions_shortcut_label(key, mods) }
     let sel_kind: Option<DisplayRowKind> = if st.mode is ViewMode.Root && (st.live.strip_sel is .None) && st.selected < root_visible_count(st) { .Some(st.rows[st.selected].kind) } else { .None }
     if key == KEY_ESCAPE {
         if st.overlay.actions.query.len() > 0 {
