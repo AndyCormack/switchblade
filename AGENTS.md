@@ -2,6 +2,10 @@
 
 A native launcher for macOS arm64, Linux x86_64 and Windows 11 x64, written in **Blood**. `scripts/toolchain.sh` pins the compiler. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) maps the code: read it before moving things between packages.
 
+## Upstream contributions
+
+Keep changes on this fork by default. Only prepare or submit an upstream contribution when the user explicitly says it's worth doing for that change. If a PR is blocked, don't open an issue instead unless the user asks. This doesn't restrict pulling upstream changes into the fork.
+
 ## Commands
 
 ```sh
@@ -85,11 +89,11 @@ Switchblade is also a proving ground for the language. `test.sh` records failure
 ./scripts/blood-feedback.sh audit                                # at the end of a session
 ```
 
-File real problems as issues labeled `blood-feedback`, with the Blood version, exact command, timing or refusal count, and a minimal repro.
+When the user requests an upstream issue, use the `blood-feedback` label and include the Blood version, exact command, timing or refusal count, and a minimal repro.
 
 ## Before a PR
 
-Open PRs against `dev`. Never push to `dev` or `production`, and never merge without being asked.
+For an explicitly requested upstream PR, target `dev`. Never push to `dev` or `production`, and never merge without being asked.
 
 1. `./scripts/test.sh` passes.
 2. `./scripts/build.sh` finishes with no lint, Clang or Metal warnings.
