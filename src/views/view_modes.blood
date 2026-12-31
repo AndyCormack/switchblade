@@ -168,7 +168,7 @@ priv fn render_emoji_view(
     draft: EmojiDraftState,
     skin_tone: EmojiSkinTone,
     full_clip: ui.Rect,
-    draw_ahead: bool = false,
+    on_windows: bool = false,
 ) needs { TextMeasure } {
     let cnt = hits.len()
     let drafting = draft.active
@@ -233,14 +233,20 @@ priv fn render_emoji_view(
                     let n = emoji_clusters(em.glyph).len()
                     view_emit_emoji_run(mut vs, run_r, grid_clip, em.glyph, emoji_run_pt(n, run_r.w, 36.0 + 5.0 * lift), ICON_EMOJI, emoji_run_pt(n, EMOJI_TILE_W - 4.0, 41.0))
                 } else if emoji_category_is_monochrome(em.category) {
-                    view_ink_text(mut vs, glyph_rect, grid_clip, em.glyph, 24.0 + 6.0 * lift, 0, 1, if is_sel { Ink.Title } else { Ink.Text }, if is_sel { State.Selected } else { State.Rest })
+                    let pt = 24.0 + 6.0 * lift
+                    let (ink, state) = if is_sel { (Ink.Title, State.Selected) } else { (Ink.Text, State.Rest) }
+                    if on_windows {
+                        view_ink_text_scaled(mut vs, glyph_rect, grid_clip, em.glyph, 30.0, pt / 30.0, 1, ink, state)
+                    } else {
+                        view_ink_text(mut vs, glyph_rect, grid_clip, em.glyph, pt, 0, 1, ink, state)
+                    }
                 } else {
                     view_emit_icon(mut vs, glyph_rect, grid_clip, emoji_entry_glyph(em, skin_tone), ICON_EMOJI, 0, EMOJI_ART_MAX, IconTint.Native)
                 }
             }
         }
         vs.fade = base_fade
-        if draw_ahead { view_emoji_draw_ahead(mut vs, catalog, hits, groups, skin_tone, lv.first_row(scroll_y), lv.end_row(scroll_y)) }
+        if on_windows { view_emoji_draw_ahead(mut vs, catalog, hits, groups, skin_tone, lv.first_row(scroll_y), lv.end_row(scroll_y)) }
         view_emit_list_scrollbar(mut vs, lv, mode_scrollbar_x(ViewMode.Emoji), scroll_y, vs.sb_alpha, full_clip)
     }
 

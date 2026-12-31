@@ -483,3 +483,29 @@ test "Emoji tiles share one drawing at every lift and queue nearby rows without 
         assert queued[0] == 0 && queued[1] == EMOJI_ROWS_AHEAD * EMOJI_COLS
     }
 }
+
+test "Text symbols keep one glyph size on Windows while the highlight grows them" {
+    provide { std.sys.Host, AppTest } {
+        let st = test_launcher(ViewMode.Emoji, true)
+        st.catalog.emojis = builtin_emojis().filter(|e: EmojiEntry| -> bool { emoji_category_is_monochrome(e.category) })
+        app_rebuild_emoji_rows(mut st, HostHandle { raw: 0 }, 1764590400)
+        let full = ui.Rect { x: 0.0, y: 0.0, w: PANEL_W, h: PANEL_H }
+        for on_windows in [false, true] {
+            let vs = LauncherViewState.new()
+            render_emoji_view(mut vs, st.catalog.emojis, st.catalog.emoji_hits, emoji_sections(st), "", 40.0, false, 9, 0.0, GlassConfig {}, EmojiWave {}, ActionsMenuState {}, "", EmojiDraftState {}, EmojiSkinTone.Default, full, on_windows)
+            let sizes: Map<u16, bool> = Map.new()
+            let scales: Map<u32, bool> = Map.new()
+            for run in vs.buffers.runs {
+                if vt_rect(run.rect).h < EMOJI_ART { continue }
+                sizes.insert(run.size_milli, true)
+                if (run.align & RUN_BANDED) == 0 { continue }
+                let lanes = std.simd.f32x4.to_array(run.clip)
+                assert lanes[0].to_bits().to_u64() < vs.buffers.clips.len()
+                assert lanes[2] >= 0.8 && lanes[2] <= 1.0
+                scales.insert(lanes[2].to_bits(), true)
+            }
+            assert (sizes.len() == 1) == on_windows
+            assert (scales.len() > 1) == on_windows
+        }
+    }
+}

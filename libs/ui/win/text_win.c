@@ -1842,7 +1842,9 @@ static void emit_glyph(
 ) {
     if (em->n >= em->cap || !isfinite(gx) || !isfinite(base_px) || !isfinite(dy)) return;
     float fl = floorf(gx);
-    uint32_t subbin = (uint32_t)floorf((gx - fl) * 4.0f) & 3u;
+    // A scaled glyph is resampled anyway, so one raster serves every subpixel position it passes.
+    bool scaled = em->zoom != 1.0f || em->zoom_y != 1.0f;
+    uint32_t subbin = scaled ? 0u : (uint32_t)floorf((gx - fl) * 4.0f) & 3u;
     const GlyphEntry *e = raster_glyph(t, face, face_id, em_q4, gid, subbin, is_icon);
     if (!e || e->w == 0u || e->h == 0u) return;
     float inv = 1.0f / (float)UI_ATLAS_DIM;
@@ -1856,7 +1858,7 @@ static void emit_glyph(
             g->pos[1] + em->shift_y + em->loose * (base_px - dy - snap_y),
         };
     }
-    if (em->zoom != 1.0f || em->zoom_y != 1.0f) {
+    if (scaled) {
         g->pos = (blood_f32x2){ g->pos[0] * em->zoom, g->pos[1] * em->zoom_y };
     }
     g->color = em->color;
@@ -1867,7 +1869,7 @@ static void emit_glyph(
     if (t->ct_mask && out_ix < t->ct_mask_cap) {
         uint32_t word = out_ix >> 5u;
         uint32_t bit = 1u << (out_ix & 31u);
-        bool ct_ok = t->cleartype && !is_icon && e->has_ct && em->zoom == 1.0f && em->zoom_y == 1.0f;
+        bool ct_ok = t->cleartype && !is_icon && e->has_ct && !scaled;
         if (ct_ok) t->ct_mask[word] |= bit;
         else t->ct_mask[word] &= ~bit;
     }

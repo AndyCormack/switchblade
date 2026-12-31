@@ -209,6 +209,28 @@ priv fn view_ink_text(
     encode_text_run(mut vs.buffers, rect, clip, off, len, size, weight, align, r, g, b, view_fade_a8(a, vs.fade))
 }
 
+/// Ink text whose size animates: drawn once at `size` points and scaled on the GPU. Windows only.
+priv fn view_ink_text_scaled(
+    mut vs: LauncherViewState,
+    rect: ui.Rect,
+    clip: ui.Rect,
+    txt: str,
+    size: f32,
+    scale: f32,
+    align: u8,
+    ink: Ink,
+    st: State,
+) {
+    let mask = ui.clip_rect(clip)
+    let n = vs.buffers.clips.len()
+    let shared = n > 0 && ui.same_f32x4_bits(vs.buffers.clips[n - 1].rect, mask.rect) && ui.same_f32x4_bits(vs.buffers.clips[n - 1].radii, mask.radii)
+    if !shared && n >= ui.MAX_CLIPS { return view_ink_text(mut vs, rect, clip, txt, size * scale, 0, align, ink, st) }
+    if !shared { vs.buffers.clips.push(mask) }
+    view_ink_text(mut vs, rect, clip, txt, size, 0, align, ink, st)
+    let last = vs.buffers.runs.len() - 1
+    vs.buffers.runs[last] = text_run_scaled(vs.buffers.runs[last], (vs.buffers.clips.len() - 1).to_u32(), scale)
+}
+
 /// One text run's options at a call site, so a view names what a line says (its size, weight,
 /// alignment, ink and state) instead of trailing positional numbers. Weight: 0 regular, 1 medium,
 /// 2 semibold. Align: 0 left, 1 centre, 2 right, plus `RUN_OV` for the overlay pass.

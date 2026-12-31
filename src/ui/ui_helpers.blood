@@ -232,6 +232,16 @@ priv fn encode_text_run(
     fb.runs.push(ui.text_run(rect, clip, byte_off, byte_len, size_pt, weight, align, r, g, b, a))
 }
 
+/// `TextRun.align` bit `UI_RUN_BANDED`: with `RUN_CLIP_INDEX`, the clip lanes are the clip slot, draw band and x/y scale.
+priv const RUN_BANDED: u8 = 8
+
+/// `run` at `scale` times its point size inside the frame's clip `clip_ix`, scaled on the GPU so it
+/// keeps the glyphs it was first drawn with. Only the Windows shell reads the scale.
+@budget(max_heap_allocs: 0)
+priv fn text_run_scaled(run: ui.TextRun, clip_ix: u32, scale: f32) -> ui.TextRun {
+    ui.TextRun { align: run.align | ui.RUN_CLIP_INDEX | RUN_BANDED, clip: std.simd.f32x4.from_array([std.f32.from_bits(clip_ix), 0.0, scale, 0.0]), ..run }
+}
+
 /// Next UTF-8 codepoint-aligned byte span `from..end` sharing one `hl_mask` state `(end, highlighted)`.
 @budget(max_heap_allocs: 0)
 priv fn hl_next_span(txt: str, from: u64, hl_mask: u64) -> (u64, bool) {

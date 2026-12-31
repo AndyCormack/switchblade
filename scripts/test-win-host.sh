@@ -120,6 +120,11 @@ echo "=== camera_win_test (host 0 synthetic, no webcam) ==="
   -lmf -lmfplat -lmfreadwrite -lmfuuid -lwindowscodecs -lole32 -ladvapi32 -lshell32 -luser32
 run_exe "$WORK/camera_win_test.exe"
 
+echo "=== text_win_test ==="
+"$CC" "${CFLAGS[@]}" tests/text_win_test.c libs/ui/win/text_win.c \
+  -o "$WORK/text_win_test.exe" -ldwrite -lole32 -luuid -luser32 -lgdi32
+run_exe "$WORK/text_win_test.exe"
+
 echo "=== clip_win_test (mocked clipboard, zero real clipboard/input) ==="
 "$CC" "${CFLAGS[@]}" tests/clip_win_test.c \
   -o "$WORK/clip_win_test.exe" \
