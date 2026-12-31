@@ -1,7 +1,7 @@
 namespace switchblade
 
-priv const ARROW_DELAY_DEFAULT_MS: u64 = 110
-priv const ARROW_INTERVAL_DEFAULT_MS: u64 = 35
+priv const ARROW_DELAY_DEFAULT_MS: u64 = 150
+priv const ARROW_INTERVAL_DEFAULT_MS: u64 = 50
 priv const ARROW_DELAYS: [u64; 10] = [50, 75, 90, 110, 150, 200, 250, 350, 500, 750]
 priv const ARROW_INTERVALS: [u64; 10] = [15, 20, 25, 30, 35, 40, 50, 65, 80, 100]
 
