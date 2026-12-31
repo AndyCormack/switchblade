@@ -40,6 +40,8 @@
 // Unassigned virtual key sent before releasing held Alt/Win so Windows does not open the
 // Start menu or focus the target window's menu bar.
 #define CLIP_VK_MASK          0xE8u
+#define CLIP_RELEASE_MAX      10u
+#define CLIP_TYPE_MAX         256u
 
 // Global poll state (same role as macOS pb_last_change_count / Linux g_last_*_hash).
 static SRWLOCK g_clip_lock = SRWLOCK_INIT;
@@ -2060,19 +2062,13 @@ static void clip_set_key_input(INPUT *in, WORD vk, DWORD flags) {
     in->ki.dwFlags = flags;
 }
 
-// Build the keyboard event sequence that releases any held modifiers (masking Alt/Win first so
-// the menu bar or Start menu does not pop) and then sends Shift+Insert (legacy conhost) or Ctrl+V.
-static size_t clip_build_paste_inputs(uint32_t held_mask, bool use_shift_insert, INPUT *out, size_t cap) {
-    if (!out) return 0u;
+// Release any held modifiers, masking Alt/Win first so the menu bar or Start menu does not pop.
+// Writes at most CLIP_RELEASE_MAX events.
+static size_t clip_build_release_inputs(uint32_t held_mask, INPUT out[CLIP_RELEASE_MAX]) {
     bool need_mask = false;
-    size_t held_count = 0u;
     for (size_t i = 0u; i < sizeof(kClipMods) / sizeof(kClipMods[0]); i++) {
-        if ((held_mask & (1u << i)) == 0u) continue;
-        held_count++;
-        if (kClipMods[i].needs_mask) need_mask = true;
+        if ((held_mask & (1u << i)) != 0u && kClipMods[i].needs_mask) need_mask = true;
     }
-    size_t total = (need_mask ? 2u : 0u) + held_count + 4u;
-    if (total > cap) return 0u;
 
     size_t n = 0u;
     if (need_mask) {
@@ -2083,6 +2079,16 @@ static size_t clip_build_paste_inputs(uint32_t held_mask, bool use_shift_insert,
         if ((held_mask & (1u << i)) == 0u) continue;
         clip_set_key_input(&out[n++], kClipMods[i].vk, kClipMods[i].flags | KEYEVENTF_KEYUP);
     }
+    return n;
+}
+
+// Release held modifiers, then send Shift+Insert (legacy conhost) or Ctrl+V.
+static size_t clip_build_paste_inputs(uint32_t held_mask, bool use_shift_insert, INPUT *out, size_t cap) {
+    INPUT release[CLIP_RELEASE_MAX];
+    size_t n = clip_build_release_inputs(held_mask, release);
+    if (!out || n + 4u > cap) return 0u;
+    memcpy(out, release, n * sizeof(*out));
+
     if (use_shift_insert) {
         clip_set_key_input(&out[n++], (WORD)VK_LSHIFT, 0u);
         clip_set_key_input(&out[n++], (WORD)VK_INSERT, KEYEVENTF_EXTENDEDKEY);
@@ -2097,15 +2103,28 @@ static size_t clip_build_paste_inputs(uint32_t held_mask, bool use_shift_insert,
     return n;
 }
 
-static bool clip_send_paste(HWND target) {
+// Release held modifiers, then type each UTF-16 unit as a Unicode key press, leaving the clipboard alone.
+static size_t clip_build_type_inputs(uint32_t held_mask, const wchar_t *text, size_t len, INPUT *out, size_t cap) {
+    INPUT release[CLIP_RELEASE_MAX];
+    size_t n = clip_build_release_inputs(held_mask, release);
+    if (!out || !text || len == 0u || len > CLIP_TYPE_MAX || n + len * 2u > cap) return 0u;
+    memcpy(out, release, n * sizeof(*out));
+
+    for (size_t i = 0u; i < len; i++) {
+        clip_set_key_input(&out[n], 0u, KEYEVENTF_UNICODE);
+        out[n++].ki.wScan = (WORD)text[i];
+        clip_set_key_input(&out[n], 0u, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP);
+        out[n++].ki.wScan = (WORD)text[i];
+    }
+    return n;
+}
+
+static bool clip_send_inputs(HWND target, INPUT *in, size_t n) {
+    if (n == 0u) return false;
     if (clip_target_blocked_by_uipi(target)) {
         OutputDebugStringA("switchblade: paste-back skipped (target has higher integrity level)\n");
         return false;
     }
-    INPUT in[16];
-    size_t n = clip_build_paste_inputs(clip_held_modifier_mask(), clip_window_is_legacy_console(target),
-                                       in, sizeof(in) / sizeof(in[0]));
-    if (n == 0u) return false;
     SetLastError(0u);
     UINT sent = SendInput((UINT)n, in, (int)sizeof(INPUT));
     if (sent != (UINT)n) {
@@ -2113,6 +2132,19 @@ static bool clip_send_paste(HWND target) {
         return false;
     }
     return true;
+}
+
+static bool clip_send_paste(HWND target) {
+    INPUT in[CLIP_RELEASE_MAX + 4u];
+    size_t n = clip_build_paste_inputs(clip_held_modifier_mask(), clip_window_is_legacy_console(target),
+                                       in, sizeof(in) / sizeof(in[0]));
+    return clip_send_inputs(target, in, n);
+}
+
+static bool clip_send_typed(HWND target, const wchar_t *text, size_t len) {
+    INPUT in[CLIP_RELEASE_MAX + CLIP_TYPE_MAX * 2u];
+    size_t n = clip_build_type_inputs(clip_held_modifier_mask(), text, len, in, sizeof(in) / sizeof(in[0]));
+    return clip_send_inputs(target, in, n);
 }
 
 // AI paste-back may take seconds. Never restore focus after the user has moved on.
@@ -2147,6 +2179,8 @@ static void clip_send_lefts(uint64_t n) {
 typedef struct {
     HWND target;
     uint64_t cursor_back;
+    size_t typed_len; // 0 pastes the clipboard; otherwise `typed` is sent as key presses.
+    wchar_t typed[CLIP_TYPE_MAX];
 } ClipPasteJob;
 
 static DWORD WINAPI clip_paste_thread(LPVOID param) {
@@ -2182,7 +2216,9 @@ static DWORD WINAPI clip_paste_thread(LPVOID param) {
         if (!target) return 0u;
     }
     Sleep(20);
-    if (!clip_window_is_foreign(target) || GetForegroundWindow() != target || !clip_send_paste(target)) return 0u;
+    if (!clip_window_is_foreign(target) || GetForegroundWindow() != target) return 0u;
+    bool sent = job.typed_len > 0u ? clip_send_typed(target, job.typed, job.typed_len) : clip_send_paste(target);
+    if (!sent) return 0u;
     uint64_t back = job.cursor_back;
     if (back > CLIP_LEFT_KEYS_MAX) back = CLIP_LEFT_KEYS_MAX;
     if (back > 0u) {
@@ -2192,7 +2228,7 @@ static DWORD WINAPI clip_paste_thread(LPVOID param) {
     return 0u;
 }
 
-static uint64_t clip_start_paste_back(uint64_t cursor_back) {
+static uint64_t clip_start_job(ClipPasteJob start) {
     HWND target = NULL;
     HWND fg = GetForegroundWindow();
     if (clip_window_is_foreign(fg)) {
@@ -2216,8 +2252,8 @@ static uint64_t clip_start_paste_back(uint64_t cursor_back) {
     }
     ClipPasteJob *job = (ClipPasteJob *)malloc(sizeof(*job));
     if (!job) return 0u;
+    *job = start;
     job->target = target;
-    job->cursor_back = cursor_back;
     HANDLE th = CreateThread(NULL, 0u, clip_paste_thread, job, 0u, NULL);
     if (!th) {
         free(job);
@@ -2227,6 +2263,10 @@ static uint64_t clip_start_paste_back(uint64_t cursor_back) {
     return 1u;
 }
 
+static uint64_t clip_start_paste_back(uint64_t cursor_back) {
+    return clip_start_job((ClipPasteJob){ .cursor_back = cursor_back });
+}
+
 bool switchblade_win_stage_paste(uint64_t host, const uint8_t *text, uint64_t text_len) {
     return host && clip_write_text_internal(clip_owner_hwnd(host), text, text_len, CLIP_WRITE_PASTE, NULL, 0, NULL, 0);
 }
@@ -2234,6 +2274,17 @@ bool switchblade_win_stage_paste(uint64_t host, const uint8_t *text, uint64_t te
 uint64_t switchblade_mac_ax_paste_back(uint64_t host, const uint8_t *text, uint64_t text_len, uint64_t cursor_back) {
     if (!switchblade_win_stage_paste(host, text, text_len)) return 0u;
     return clip_start_paste_back(cursor_back);
+}
+
+uint64_t switchblade_mac_ax_type_back(uint64_t host, const uint8_t *text, uint64_t text_len) {
+    if (!host) return 0u;
+    wchar_t *wide = clip_wide_from_utf8(text, (size_t)text_len);
+    if (!wide) return 0u;
+    ClipPasteJob job = { .typed_len = wcslen(wide) };
+    bool fits = job.typed_len > 0u && job.typed_len <= CLIP_TYPE_MAX;
+    if (fits) memcpy(job.typed, wide, job.typed_len * sizeof(*wide));
+    free(wide);
+    return fits ? clip_start_job(job) : 0u;
 }
 
 uint64_t switchblade_mac_ax_paste_back_secret(uint64_t host, const uint8_t *text, uint64_t text_len) {

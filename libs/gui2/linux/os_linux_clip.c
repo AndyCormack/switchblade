@@ -718,6 +718,11 @@ uint64_t switchblade_mac_ax_paste_back(uint64_t h, const uint8_t *b, uint64_t l,
     return spawn_delayed_ctrl_v(h, tool, cursor_back, writer_pid);
 }
 
+// The Linux paste tools can't all type Unicode (ydotool sends keycodes), so typing still pastes.
+uint64_t switchblade_mac_ax_type_back(uint64_t h, const uint8_t *b, uint64_t l) {
+    return switchblade_mac_ax_paste_back(h, b, l, 0uLL);
+}
+
 static bool linux_write_clipboard_secret(const uint8_t *text, uint64_t text_len, pid_t *out_pid) {
     if (out_pid) *out_pid = -1;
     if (!text || text_len == 0) return false;

@@ -386,6 +386,47 @@ static void test_paste_inputs(void) {
     CHECK(clip_build_paste_inputs(0u, false, NULL, 16u) == 0u);
 }
 
+static void test_type_inputs(void) {
+    INPUT in[CLIP_RELEASE_MAX + CLIP_TYPE_MAX * 2u];
+    const size_t cap = sizeof(in) / sizeof(in[0]);
+
+    // An astral emoji with a variation selector: every UTF-16 unit goes down then up, in order.
+    static const wchar_t kText[] = { 0xD83Du, 0xDD75u, 0xFE0Fu };
+    size_t n = clip_build_type_inputs(0u, kText, 3u, in, cap);
+    CHECK(n == 6u);
+    for (size_t i = 0u; i < 3u; i++) {
+        CHECK(in[i * 2u].ki.wVk == 0u && in[i * 2u].ki.wScan == kText[i]);
+        CHECK(in[i * 2u].ki.dwFlags == KEYEVENTF_UNICODE);
+        CHECK(in[i * 2u + 1u].ki.wVk == 0u && in[i * 2u + 1u].ki.wScan == kText[i]);
+        CHECK(in[i * 2u + 1u].ki.dwFlags == (KEYEVENTF_UNICODE | KEYEVENTF_KEYUP));
+    }
+
+    // Held modifiers are released before typing.
+    n = clip_build_type_inputs(mod_bit(VK_LCONTROL), kText, 3u, in, cap);
+    CHECK(n == 7u && in[0].ki.wVk == VK_LCONTROL && in[0].ki.dwFlags == KEYEVENTF_KEYUP);
+    CHECK(in[1].ki.dwFlags == KEYEVENTF_UNICODE);
+
+    static wchar_t longest[CLIP_TYPE_MAX + 1u];
+    CHECK(clip_build_type_inputs(0xFFu, longest, CLIP_TYPE_MAX, in, cap) == cap);
+    CHECK(clip_build_type_inputs(0u, longest, CLIP_TYPE_MAX + 1u, in, cap) == 0u);
+    CHECK(clip_build_type_inputs(0u, kText, 3u, in, 5u) == 0u);
+    CHECK(clip_build_type_inputs(0u, kText, 0u, in, cap) == 0u);
+
+    // The recorded target closed: pasting has already replaced the clipboard, typing never opens it.
+    static const uint8_t kFire[] = { 0xF0u, 0x9Fu, 0x94u, 0xA5u };
+    reset_all();
+    fake_put_text(L"keep me");
+    g_fake_has_prev_window = 1;
+    DWORD seq = g_fake_seq;
+    CHECK(switchblade_mac_ax_type_back(1u, kFire, sizeof(kFire)) == 0u);
+    CHECK(g_fake_open_calls == 0 && g_fake_seq == seq);
+    CHECK(switchblade_mac_ax_paste_back(1u, kFire, sizeof(kFire), 0u) == 0u);
+    CHECK(g_fake_open_calls > 0 && g_fake_seq != seq);
+    CHECK(switchblade_mac_ax_type_back(0u, kFire, sizeof(kFire)) == 0u);
+    CHECK(switchblade_mac_ax_type_back(1u, NULL, 4u) == 0u);
+    reset_all();
+}
+
 static void test_password_managers_and_shell_classes(void) {
     static const char *const kExpected[] = {
         "1password.exe", "1password7.exe", "1password8.exe", "1password-beta.exe",
@@ -1219,6 +1260,7 @@ static void test_paste_back_skips_closed_recorded_target(void) {
 
 int main(void) {
     test_paste_inputs();
+    test_type_inputs();
     test_password_managers_and_shell_classes();
     test_open_backoff_busy_and_toctou();
     test_secret_markers_and_owner_hwnd();

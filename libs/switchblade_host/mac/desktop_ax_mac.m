@@ -486,13 +486,16 @@ PasteDispatch desktop_paste_verified(SwitchbladeDesktop *d, pid_t pid, uint64_t 
     return desktop_paste_verified_text(d, pid, seq, answer) ? PasteSent : PasteCancelled;
 }
 
-uint64_t switchblade_mac_ax_paste_back(uint64_t host, const uint8_t *buf, uint64_t len, uint64_t cursor_back) {
+// `type` sends inline text as Unicode key events, leaving the pasteboard alone.
+static uint64_t desktop_text_back(uint64_t host, const uint8_t *buf, uint64_t len, uint64_t cursor_back, bool type) {
     SwitchbladeDesktop *d = desktop_for(host);
     if (!d || !buf || len == 0 || d->headless) return 0;
     @autoreleasepool {
         NSString *text = g2_ns_from_utf8(buf, len);
         if (text.length == 0) return 0;
-        if (desktop_can_type_unicode_inline(text) && pasteboard_has_lazy_promises([NSPasteboard generalPasteboard])) {
+        bool inline_ok = desktop_can_type_unicode_inline(text);
+        if (type && !inline_ok) return 0;
+        if (inline_ok && (type || pasteboard_has_lazy_promises([NSPasteboard generalPasteboard]))) {
             pid_t prev_pid = 0;
             uint64_t expected_seq = 0;
             bool panel_visible = false;
@@ -527,6 +530,14 @@ uint64_t switchblade_mac_ax_paste_back(uint64_t host, const uint8_t *buf, uint64
             return [pb setString:text forType:NSPasteboardTypeString] ? true : false;
         });
     }
+}
+
+uint64_t switchblade_mac_ax_paste_back(uint64_t host, const uint8_t *buf, uint64_t len, uint64_t cursor_back) {
+    return desktop_text_back(host, buf, len, cursor_back, false);
+}
+
+uint64_t switchblade_mac_ax_type_back(uint64_t host, const uint8_t *buf, uint64_t len) {
+    return desktop_text_back(host, buf, len, 0, true);
 }
 
 uint64_t switchblade_mac_ax_paste_back_image(uint64_t host, const uint8_t *path, uint64_t path_len) {

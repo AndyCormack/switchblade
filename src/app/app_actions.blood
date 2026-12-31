@@ -77,14 +77,17 @@ priv fn app_refresh_clip_keep_at(mut st: LauncherState, keep: Option<ClipId>, no
 
 /// Paste `text` into the app Switchblade was summoned over and hide. Without the Accessibility grant the
 /// primer opens instead (with `text` on the clipboard); when the paste itself fails `text` is copied
-/// and the toast says so. `label` names the text in toasts; demo and headless runs only toast.
+/// and the toast says so. `emoji` types the text instead and never copies it on failure. `label` names
+/// the text in toasts; demo and headless runs only toast.
 priv fn app_paste_back_text(mut st: LauncherState, host: HostHandle, text: str, label: str, emoji: bool, now_ns: u64) needs { AppServices, std.sys.Clock } {
     if !st.is_live() {
         app_set_toast(mut st, "Pasted $label", now_ns)
     } else if app_ax_primer_if_untrusted(mut st, host, text, emoji) {
         ()
-    } else if host_ax_paste_back(host, text) {
+    } else if (emoji && host_ax_type_back(host, text)) || (!emoji && host_ax_paste_back(host, text)) {
         app_hide(mut st, host)
+    } else if emoji {
+        app_set_toast(mut st, "Couldn’t insert $label", now_ns)
     } else {
         host_write_clipboard(host, text)
         app_set_toast(mut st, "Copied $label", now_ns)

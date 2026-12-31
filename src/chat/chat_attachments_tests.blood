@@ -54,6 +54,7 @@ priv layer CaPasteClip(text: str, img_path: str): Clipboard {
     fn read_dropped_files(host: HostHandle) -> str { let _ = host; "" }
     fn source(host: HostHandle) -> (str, str) { let _ = host; ("", "") }
     fn start_paste(host: HostHandle, t: str, cursor_back: u64) -> u64 { let _ = host; let _ = t; let _ = cursor_back; 0 }
+    fn start_type(host: HostHandle, text: str) -> u64 { let _ = host; let _ = text; 0 }
     fn start_paste_secret(host: HostHandle, t: str) -> u64 { let _ = host; let _ = t; 0 }
     fn start_paste_rich(host: HostHandle, t: str, rtf: str, html: str) -> u64 { let _ = host; let _ = t; let _ = rtf; let _ = html; 0 }
     fn start_paste_image(host: HostHandle, path: str) -> u64 { let _ = host; let _ = path; 0 }

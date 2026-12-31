@@ -25,6 +25,7 @@ pub layer Clipboard.None: Clipboard {
     fn read_dropped_files(host: HostHandle) -> str { let _ = host; "" }
     fn source(host: HostHandle) -> (str, str) { let _ = host; ("", "") }
     fn start_paste(host: HostHandle, text: str, cursor_back: u64) -> u64 { let _ = host; let _ = text; let _ = cursor_back; 0 }
+    fn start_type(host: HostHandle, text: str) -> u64 { let _ = host; let _ = text; 0 }
     fn start_paste_secret(host: HostHandle, text: str) -> u64 { let _ = host; let _ = text; 0 }
     fn start_paste_rich(host: HostHandle, text: str, rtf: str, html: str) -> u64 { let _ = host; let _ = text; let _ = rtf; let _ = html; 0 }
     fn start_paste_image(host: HostHandle, path: str) -> u64 { let _ = host; let _ = path; 0 }
@@ -199,6 +200,7 @@ pub layer Clipboard.Sim: Clipboard needs { ClipboardSimControl } {
     fn read_dropped_files(host: HostHandle) -> str { let _ = host; "" }
     fn source(host: HostHandle) -> (str, str) { let _ = host; ClipboardSimControl.get_source() }
     fn start_paste(host: HostHandle, text: str, cursor_back: u64) -> u64 { let _ = host; let _ = cursor_back; if text.len() == 0 { 0 } else { ClipboardSimControl.record_paste("paste", text) } }
+    fn start_type(host: HostHandle, text: str) -> u64 { let _ = host; if text.len() == 0 { 0 } else { ClipboardSimControl.record_paste("type", text) } }
     fn start_paste_secret(host: HostHandle, text: str) -> u64 { let _ = host; if text.len() == 0 { 0 } else { ClipboardSimControl.record_paste("paste_secret", text) } }
     fn start_paste_rich(host: HostHandle, text: str, rtf: str, html: str) -> u64 { let _ = host; let _ = rtf; let _ = html; if text.len() == 0 { 0 } else { ClipboardSimControl.record_paste("paste_rich", text) } }
     fn start_paste_image(host: HostHandle, path: str) -> u64 { let _ = host; if path.len() == 0 { 0 } else { ClipboardSimControl.record_paste("paste_image", path) } }
@@ -441,6 +443,30 @@ test "clipboard sim drives writes, rich paste fallback, poll bursts, and write f
         assert host_clipboard_read_rich(host, ClipRichFormat.Html) == "" && host_poll_clipboard_image_raw(host, "") is .None
         assert host_start_paste(host, "x", 0) == 0 && host_start_paste_rich(host, "x", "r", "h") == 0 && host_start_paste_image(host, "/tmp/nonexistent.png") == 0 && !host_ax_paste_back_file(host, "/tmp/nonexistent.txt")
     }
+}
+
+test "inserting an emoji types it, and neither success nor failure writes the clipboard" {
+    let host = HostHandle { raw: 0 }
+    provide { std.sys.Host, ClipboardSimStore, AppTest } { provide { Clipboard.Sim } {
+        assert host_write_clipboard_as(host, "keep me", ClipboardWriteKind.Standard)
+        let st = test_launcher(ViewMode.Emoji, false)
+        st.visible = true
+        app_paste_back_text(mut st, host, "👨‍🚀", "👨‍🚀 Man Astronaut", true, 100)
+        assert !st.visible
+        let ws = ClipboardSimControl.writes()
+        assert ws.len() == 2 && ws[1].tag == "type" && ws[1].value == "👨‍🚀"
+
+        st.visible = true
+        ClipboardSimControl.set_reject_pastes(true)
+        app_paste_back_text(mut st, host, "🔥", "🔥 Fire", true, 200)
+        assert st.visible && st.overlay.toast == "Couldn’t insert 🔥 Fire"
+        assert ClipboardSimControl.writes().len() == 2 && ClipboardSimControl.read_text() == "keep me"
+
+        // Other text still pastes through the clipboard.
+        ClipboardSimControl.set_reject_pastes(false)
+        app_paste_back_text(mut st, host, "42", "answer", false, 300)
+        assert !st.visible && ClipboardSimControl.writes()[2].tag == "paste"
+    } }
 }
 
 test "windows sim drives enumeration, focus/close/minimize, frame placement, and AX failures" {
