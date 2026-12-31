@@ -52,6 +52,10 @@ void ui_win_icon_atlas_set_async_default(UiWinIconAtlas *a, uint64_t host, bool 
     (void)a; (void)host; (void)enabled;
 }
 void ui_win_icon_atlas_begin_frame_default(UiWinIconAtlas *a) { (void)a; }
+bool ui_win_icon_atlas_make_room_default(UiWinIconAtlas *a) { (void)a; return false; }
+void ui_win_icon_atlas_prewarm_emoji_default(UiWinIconAtlas *a, const uint8_t *spec, uint32_t spec_len, uint32_t px) {
+    (void)a; (void)spec; (void)spec_len; (void)px;
+}
 bool ui_win_icon_atlas_lookup_default(
     UiWinIconAtlas *a, uint8_t base_kind, uint8_t weight,
     const uint8_t *spec, uint32_t spec_len,
@@ -101,6 +105,8 @@ bool ui_win_bind_chord_default(uint64_t host, UINT id, UINT fs, UINT vk) {
 #pragma comment(linker, "/alternatename:blood_win_icon_atlas_destroy=ui_win_icon_atlas_destroy_default")
 #pragma comment(linker, "/alternatename:blood_win_icon_atlas_set_async=ui_win_icon_atlas_set_async_default")
 #pragma comment(linker, "/alternatename:blood_win_icon_atlas_begin_frame=ui_win_icon_atlas_begin_frame_default")
+#pragma comment(linker, "/alternatename:blood_win_icon_atlas_make_room=ui_win_icon_atlas_make_room_default")
+#pragma comment(linker, "/alternatename:blood_win_icon_atlas_prewarm_emoji=ui_win_icon_atlas_prewarm_emoji_default")
 #pragma comment(linker, "/alternatename:blood_win_icon_atlas_lookup=ui_win_icon_atlas_lookup_default")
 #pragma comment(linker, "/alternatename:blood_win_icon_atlas_take_dirty=ui_win_icon_atlas_take_dirty_default")
 #pragma comment(linker, "/alternatename:blood_win_icon_atlas_take_dirty_rect=ui_win_icon_atlas_take_dirty_rect_default")
@@ -5260,7 +5266,9 @@ static void win_lower_icons_atlas(
     uint32_t img_out = 0u;
     uint32_t rem_out = 0u;
     bool copied_imgs = false;
+    bool retried = false;
 
+stamp:
     for (uint32_t i = 0u; i < in_n; i++) {
         const IconRun *ic = &icons[i];
         uint8_t base_kind = ic->kind & UI_ICON_KIND_MASK;
@@ -5274,10 +5282,21 @@ static void win_lower_icons_atlas(
                 text_bytes + ic->byte_off, ic->byte_len, pw, pw, 0u, sc, &dummy);
             continue;
         }
-        if (ic->rgba[3] == 0u) continue;
+        bool emoji = base_kind == UI_ICON_EMOJI;
+        if (ic->rgba[3] == 0u && !emoji) continue;
         if (!isfinite(ic->rect[0]) || !isfinite(ic->rect[1]) ||
             !isfinite(ic->rect[2]) || !isfinite(ic->rect[3])) continue;
         if (!(ic->rect[2] > 1.0f) || !(ic->rect[3] > 1.0f)) continue;
+
+        // An emoji that changes size names its largest one, so one drawing serves every size.
+        float hint = emoji ? (float)ic->size_milli / 16.0f : 0.0f;
+        uint32_t px_w = (uint32_t)fmaxf(8.0f, fminf(256.0f, ceilf(fmaxf(ic->rect[2], hint) * sc)));
+        uint32_t px_h = (uint32_t)fmaxf(8.0f, fminf(256.0f, ceilf(fmaxf(ic->rect[3], hint) * sc)));
+        if (ic->rgba[3] == 0u) {
+            // Transparent emoji belong to rows just past the viewport.
+            if (!retried) blood_win_icon_atlas_prewarm_emoji(s->icon_atlas, text_bytes + ic->byte_off, ic->byte_len, px_w);
+            continue;
+        }
 
         bool clip_indexed = (ic->kind & UI_ICON_CLIP_INDEX) != 0u;
         uint32_t cslot = 0u;
@@ -5286,14 +5305,12 @@ static void win_lower_icons_atlas(
             if (cslot != UI_NO_CLIP && cslot >= orig_cn) continue;
         }
 
-        uint32_t px_w = (uint32_t)fmaxf(8.0f, fminf(256.0f, ceilf(ic->rect[2] * sc)));
-        uint32_t px_h = (uint32_t)fmaxf(8.0f, fminf(256.0f, ceilf(ic->rect[3] * sc)));
         UiWinIconTile tile;
         memset(&tile, 0, sizeof(tile));
         bool hit = blood_win_icon_atlas_lookup(
             s->icon_atlas, base_kind, icon_weight,
             text_bytes + ic->byte_off, ic->byte_len,
-            px_w, px_h, ic->size_milli, sc, &tile);
+            px_w, px_h, emoji ? 0u : ic->size_milli, sc, &tile);
         if (!hit) {
             IconRun *nf = (IconRun *)win_ensure_buf(s->icon_fallback, &s->icon_fallback_cap, (size_t)rem_out + 1u, sizeof(IconRun));
             if (nf) {
@@ -5349,6 +5366,12 @@ static void win_lower_icons_atlas(
             .image = UI_IMAGE_EXTERNAL | UI_WIN_ICON_ATLAS_SLOT,
             .flags = flags,
         };
+    }
+    if (!retried && blood_win_icon_atlas_make_room(s->icon_atlas)) {
+        retried = true;
+        img_out = 0u;
+        rem_out = 0u;
+        goto stamp;
     }
 
     if (img_out > 0u) {

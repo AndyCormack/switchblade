@@ -460,3 +460,26 @@ test "emoji favorites stay in-memory in demo mode, persist in live mode, and ref
         }
     }
 }
+
+test "Emoji tiles share one drawing at every lift and queue nearby rows without showing them" {
+    provide { std.sys.Host, AppTest } {
+        let host = HostHandle { raw: 0 }
+        let st = test_launcher(ViewMode.Emoji, true)
+        st.catalog.emojis = builtin_emojis()
+        app_rebuild_emoji_rows(mut st, host, 1764590400)
+        let full = ui.Rect { x: 0.0, y: 0.0, w: PANEL_W, h: PANEL_H }
+        let shown: [u64; 2] = [0, 0]
+        let queued: [u64; 2] = [0, 0]
+        for ahead: u64 in 0..2 {
+            let vs = LauncherViewState.new()
+            render_emoji_view(mut vs, st.catalog.emojis, st.catalog.emoji_hits, emoji_sections(st), "", 40.0, false, 9, 0.0, GlassConfig {}, EmojiWave {}, ActionsMenuState {}, "", EmojiDraftState {}, EmojiSkinTone.Default, full, ahead == 1)
+            for ic in vs.icons {
+                if ic.kind != ICON_EMOJI { continue }
+                assert ic.size_milli == (EMOJI_ART_MAX * 16.0).to_u16()
+                if ic.rgba[3] == 0 { queued[ahead] += 1 } else { shown[ahead] += 1 }
+            }
+        }
+        assert shown[0] > 0 && shown[0] == shown[1]
+        assert queued[0] == 0 && queued[1] == EMOJI_ROWS_AHEAD * EMOJI_COLS
+    }
+}

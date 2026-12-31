@@ -168,6 +168,7 @@ priv fn render_emoji_view(
     draft: EmojiDraftState,
     skin_tone: EmojiSkinTone,
     full_clip: ui.Rect,
+    draw_ahead: bool = false,
 ) needs { TextMeasure } {
     let cnt = hits.len()
     let drafting = draft.active
@@ -225,19 +226,21 @@ priv fn render_emoji_view(
                 view_emoji_tile(mut vs, tile, grid_clip, is_sel, lift, idx < groups.frequent, tint, pulse)
                 let em = catalog[hits[idx].emoji_idx]
                 let art = tile.offset(0.0, 5.0 * (1.0 - arrival) - 2.0 * lift - 4.0 * pulse)
-                let size = 50.0 + 11.0 * lift
+                let size = EMOJI_ART + (EMOJI_ART_MAX - EMOJI_ART) * lift
                 let glyph_rect = art.inset_xy((EMOJI_TILE_W - size) * 0.5, (EMOJI_TILE_H - size) * 0.5)
                 if em.category == EmojiCategory.Combos {
                     let run_r = art.inset_xy(6.0 - 4.0 * lift, 10.0 - 3.0 * lift)
-                    view_emit_emoji_run(mut vs, run_r, grid_clip, em.glyph, emoji_run_pt(emoji_clusters(em.glyph).len(), run_r.w, 36.0 + 5.0 * lift), ICON_EMOJI)
+                    let n = emoji_clusters(em.glyph).len()
+                    view_emit_emoji_run(mut vs, run_r, grid_clip, em.glyph, emoji_run_pt(n, run_r.w, 36.0 + 5.0 * lift), ICON_EMOJI, emoji_run_pt(n, EMOJI_TILE_W - 4.0, 41.0))
                 } else if emoji_category_is_monochrome(em.category) {
                     view_ink_text(mut vs, glyph_rect, grid_clip, em.glyph, 24.0 + 6.0 * lift, 0, 1, if is_sel { Ink.Title } else { Ink.Text }, if is_sel { State.Selected } else { State.Rest })
                 } else {
-                    view_emit_icon(mut vs, glyph_rect, grid_clip, emoji_entry_glyph(em, skin_tone), ICON_EMOJI, 0, 40.0, IconTint.Native)
+                    view_emit_icon(mut vs, glyph_rect, grid_clip, emoji_entry_glyph(em, skin_tone), ICON_EMOJI, 0, EMOJI_ART_MAX, IconTint.Native)
                 }
             }
         }
         vs.fade = base_fade
+        if draw_ahead { view_emoji_draw_ahead(mut vs, catalog, hits, groups, skin_tone, lv.first_row(scroll_y), lv.end_row(scroll_y)) }
         view_emit_list_scrollbar(mut vs, lv, mode_scrollbar_x(ViewMode.Emoji), scroll_y, vs.sb_alpha, full_clip)
     }
 

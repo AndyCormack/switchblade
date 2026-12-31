@@ -35,13 +35,14 @@ priv fn emoji_run_pt(n: u64, w: f32, max_pt: f32) -> f32 {
 }
 
 /// Draw `glyphs` one emoji at a time at `pt`, centered in `r`; flags carry `ICON_EMOJI` and its run bits.
-priv fn view_emit_emoji_run(mut vs: LauncherViewState, r: ui.Rect, clip: ui.Rect, glyphs: str, pt: f32, flags: u8) {
+/// A run whose size animates passes `max_pt`, its largest `pt`, so one drawing serves every size.
+priv fn view_emit_emoji_run(mut vs: LauncherViewState, r: ui.Rect, clip: ui.Rect, glyphs: str, pt: f32, flags: u8, max_pt: f32 = 0.0) {
     let parts = emoji_clusters(glyphs)
     let side = pt * 1.12
     let x0 = r.x + (r.w - side * parts.len().to_f32()) * 0.5
     let y = r.y + (r.h - side) * 0.5
     for i: u64 in 0..parts.len() {
-        view_emit_icon(mut vs, ui.Rect { x: x0 + side * i.to_f32(), y, w: side, h: side }, clip, parts[i], flags, 0, pt, IconTint.Native)
+        view_emit_icon(mut vs, ui.Rect { x: x0 + side * i.to_f32(), y, w: side, h: side }, clip, parts[i], flags, 0, std.num.max(pt, max_pt) * 1.12, IconTint.Native)
     }
 }
 

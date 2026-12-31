@@ -233,3 +233,25 @@ test "combos starting with the hash keycap survive TSV reload and later saves wh
     assert with_comments.items.len() == 1
     assert with_comments.items[0].glyphs == "#️⃣🚀" && with_comments.items[0].name == "Kept"
 }
+
+test "a combo tile keeps one drawing size while the highlight grows it" {
+    provide { std.sys.Host, AppTest } {
+        let st = ec_launcher()
+        app_rebuild_emoji_rows(mut st, HostHandle { raw: 0 }, 1764590400)
+        let full = ui.Rect { x: 0.0, y: 0.0, w: PANEL_W, h: PANEL_H }
+        let drawn: [f32; 2] = [0.0, 0.0]
+        let shown: [f32; 2] = [0.0, 0.0]
+        for i: u64 in 0..2 {
+            let vs = LauncherViewState.new()
+            render_emoji_view(mut vs, st.catalog.emojis, st.catalog.emoji_hits, emoji_sections(st), "", 40.0, false, i * 3, 0.0, GlassConfig {}, EmojiWave {}, ActionsMenuState {}, "", EmojiDraftState {}, EmojiSkinTone.Default, full)
+            for ic in vs.icons {
+                if ic.kind != ICON_EMOJI { continue }
+                shown[i] = vt_rect(ic.rect).w
+                drawn[i] = (std.num.max(vt_rect(ic.rect).w, ic.size_milli.to_f32() / 16.0) * 2.0).ceil()
+                break ()
+            }
+        }
+        assert shown[0] > shown[1] && shown[1] > 0.0
+        assert drawn[0] == drawn[1]
+    }
+}

@@ -65,11 +65,27 @@ bool blood_win_icon_atlas_lookup(UiWinIconAtlas *a, uint8_t base_kind, uint8_t w
                                  UiWinIconTile *out);
 void blood_win_icon_atlas_set_async(UiWinIconAtlas *a, uint64_t host, bool enabled);
 void blood_win_icon_atlas_begin_frame(UiWinIconAtlas *a);
+bool blood_win_icon_atlas_make_room(UiWinIconAtlas *a);
+void blood_win_icon_atlas_prewarm_emoji(UiWinIconAtlas *a, const uint8_t *spec, uint32_t spec_len, uint32_t px);
 const uint8_t *blood_win_icon_atlas_take_dirty(UiWinIconAtlas *a, bool force_all, uint32_t *out_dim);
 const uint8_t *blood_win_icon_atlas_take_dirty_rect(
     UiWinIconAtlas *a, bool force_all, uint32_t *out_dim,
     uint32_t *out_x, uint32_t *out_y, uint32_t *out_w, uint32_t *out_h,
     bool *out_full);
+
+static bool atlas_tile(UiWinIconAtlas *a, uint32_t id, uint32_t px, UiWinIconTile *t) {
+    char spec[16];
+    int n = snprintf(spec, sizeof(spec), "tile%u", id);
+    return blood_win_icon_atlas_lookup(a, GUI2_ICON_EXT, 0, (const uint8_t *)spec, (uint32_t)n, px, px, 0, 1.0f, t);
+}
+
+static bool same_tile_pixels(const uint8_t *px, uint32_t dim, UiWinIconTile t, const uint8_t *want, uint32_t side) {
+    uint32_t x = (uint32_t)(t.u0 * (float)dim + 0.5f), y = (uint32_t)(t.v0 * (float)dim + 0.5f);
+    for (uint32_t row = 0u; row < side; row++) {
+        if (memcmp(px + ((size_t)(y + row) * dim + x) * 4u, want + (size_t)row * side * 4u, (size_t)side * 4u) != 0) return false;
+    }
+    return true;
+}
 
 static size_t count_visible(const uint8_t *rgba, uint32_t w, uint32_t h) {
     size_t c = 0u;
@@ -283,6 +299,72 @@ int main(void) {
         assert(blood_win_icon_atlas_take_dirty_rect(a, false, &dim, &dx, &dy, &dw, &dh, &full) != NULL);
         assert(!full && dw == 32u && dh == 32u);
         blood_win_icon_atlas_destroy(a);
+    }
+
+    // 8b. A full atlas reuses tiles that scrolled away, so everything on screen is always found.
+    {
+        UiWinIconAtlas *a = blood_win_icon_atlas_create();
+        UiWinIconTile t = { 0 };
+        for (uint32_t first = 0u; first < 400u; first += 8u) {
+            blood_win_icon_atlas_begin_frame(a);
+            for (uint32_t i = 0u; i < 40u; i++) assert(atlas_tile(a, first + i, 200u, &t));
+            assert(!blood_win_icon_atlas_make_room(a));
+        }
+        blood_win_icon_atlas_destroy(a);
+    }
+
+    // 8c. When no tile of the right size can be reused, making room keeps this frame's artwork.
+    {
+        UiWinIconAtlas *a = blood_win_icon_atlas_create();
+        UiWinIconTile t = { 0 }, keep = { 0 };
+        uint8_t emoji[4] = { 0xF0u, 0x9Fu, 0x98u, 0x80u };
+        blood_win_icon_atlas_begin_frame(a);
+        for (uint32_t i = 0u; i < 60u; i++) assert(atlas_tile(a, i, 250u, &t));
+        blood_win_icon_atlas_begin_frame(a);
+        blood_win_icon_atlas_begin_frame(a);
+        assert(blood_win_icon_atlas_lookup(a, GUI2_ICON_EMOJI, 0, emoji, 4u, 64u, 64u, 0, 1.0f, &keep));
+        uint32_t dim = 0u;
+        const uint8_t *px = blood_win_icon_atlas_take_dirty(a, true, &dim);
+        static uint8_t want[64u * 64u * 4u];
+        uint32_t x = (uint32_t)(keep.u0 * (float)dim + 0.5f), y = (uint32_t)(keep.v0 * (float)dim + 0.5f);
+        for (uint32_t row = 0u; row < 64u; row++) memcpy(want + row * 64u * 4u, px + ((size_t)(y + row) * dim + x) * 4u, 64u * 4u);
+        assert(count_visible(want, 64u, 64u) > 500u);
+        uint32_t id = 1000u;
+        while (atlas_tile(a, id, 200u, &t)) assert(++id < 1100u);
+        assert(blood_win_icon_atlas_make_room(a));
+        assert(atlas_tile(a, id, 200u, &t));
+        for (uint32_t i = 1000u; i < id; i++) assert(atlas_tile(a, i, 200u, &t));
+        assert(blood_win_icon_atlas_lookup(a, GUI2_ICON_EMOJI, 0, emoji, 4u, 64u, 64u, 0, 1.0f, &t));
+        assert(same_tile_pixels(blood_win_icon_atlas_take_dirty(a, true, &dim), dim, t, want, 64u));
+        blood_win_icon_atlas_destroy(a);
+    }
+
+    // 8d. An emoji drawn ahead of time matches one drawn on demand and is ready at the next frame.
+    {
+        UiWinIconAtlas *a = blood_win_icon_atlas_create(), *b = blood_win_icon_atlas_create();
+        const uint8_t emoji[4] = { 0xF0u, 0x9Fu, 0x98u, 0x8Eu };
+        UiWinIconTile ta = { 0 }, tb = { 0 };
+        uint32_t dim = 0u;
+        blood_win_icon_atlas_set_async(a, 1u, true);
+        (void)blood_win_icon_atlas_take_dirty(a, true, &dim);
+        bool arrived = false;
+        for (int tries = 0; tries < 1000 && !arrived; tries++) {
+            blood_win_icon_atlas_begin_frame(a);
+            arrived = blood_win_icon_atlas_take_dirty(a, false, &dim) != NULL;
+            blood_win_icon_atlas_prewarm_emoji(a, emoji, 4u, 61u);
+            if (!arrived) Sleep(10u);
+        }
+        assert(arrived);
+        assert(blood_win_icon_atlas_lookup(a, GUI2_ICON_EMOJI, 0, emoji, 4u, 61u, 61u, 0, 1.0f, &ta));
+        assert(blood_win_icon_atlas_take_dirty(a, false, &dim) == NULL); // Found, not drawn again.
+        assert(blood_win_icon_atlas_lookup(b, GUI2_ICON_EMOJI, 0, emoji, 4u, 61u, 61u, 0, 1.0f, &tb));
+        const uint8_t *px = blood_win_icon_atlas_take_dirty(b, true, &dim);
+        static uint8_t want[61u * 61u * 4u];
+        uint32_t x = (uint32_t)(tb.u0 * (float)dim + 0.5f), y = (uint32_t)(tb.v0 * (float)dim + 0.5f);
+        for (uint32_t row = 0u; row < 61u; row++) memcpy(want + row * 61u * 4u, px + ((size_t)(y + row) * dim + x) * 4u, 61u * 4u);
+        assert(same_tile_pixels(blood_win_icon_atlas_take_dirty(a, true, &dim), dim, ta, want, 61u));
+        blood_win_icon_atlas_destroy(a);
+        blood_win_icon_atlas_destroy(b);
     }
 
     // 9. NULL out-param guard & zero-init on switchblade_win_icon_extract_rgba.

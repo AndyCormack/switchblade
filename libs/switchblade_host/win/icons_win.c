@@ -50,6 +50,7 @@
 #include "gui2_linux.h"
 #include "icons_win_core.h"
 #include "icons_win_dwrite.h"
+#include "icons_win_emoji.h"
 #include "icons_win_art.h"
 
 #define SBW_ATLAS_DIM          GUI2_LINUX_ICON_ATLAS_DIM
@@ -2110,6 +2111,7 @@ typedef struct {
     uint16_t w, h;
     bool used;
     bool evicted;
+    uint64_t last_frame;
 } IconEntry;
 
 typedef struct SbwIconAsync SbwIconAsync;
@@ -2122,8 +2124,13 @@ struct Gui2LinuxIcon {
     bool reset_pending;
     bool async_enabled;
     uint64_t async_host;
+    uint64_t frame;
     SbwIconAsync *async;
+    SbwEmojiPool *emoji;
+    uint32_t emoji_ahead; // Prewarmed this frame.
 };
+
+void gui2_linux_icon_invalidate_all(Gui2LinuxIcon *ic);
 
 // float32 -> IEEE binary16 via integer math (avoids compiler-rt __truncsfhf2 on MSVC ABI).
 static uint16_t sbw_f16_bits(float f) {
@@ -2643,6 +2650,24 @@ static IconEntry *atlas_probe(Gui2LinuxIcon *ic, uint64_t key, uint32_t *out_vic
     return NULL;
 }
 
+static bool atlas_shelf_fits(const Gui2LinuxIcon *ic, uint32_t px_w, uint32_t px_h) {
+    uint32_t py = ic->pen_y;
+    if (ic->pen_x + px_w + 2u >= SBW_ATLAS_DIM) py += ic->shelf_h + 2u;
+    return py + px_h + 2u < SBW_ATLAS_DIM;
+}
+
+// The longest-unseen tile of exactly this size. Tiles from this frame or the last are off limits:
+// this frame may already have placed them, or be about to.
+static IconEntry *atlas_stale_tile(Gui2LinuxIcon *ic, uint32_t px_w, uint32_t px_h) {
+    IconEntry *best = NULL;
+    for (uint32_t i = 0u; i < SBW_MAP_CAP; i++) {
+        IconEntry *e = &ic->map[i];
+        if (!e->used || e->evicted || e->w != px_w || e->h != px_h || e->last_frame + 1u >= ic->frame) continue;
+        if (!best || e->last_frame < best->last_frame) best = e;
+    }
+    return best;
+}
+
 static IconEntry *atlas_insert_rgba(
     Gui2LinuxIcon *ic, uint64_t key, uint64_t src_hash,
     uint32_t px_w, uint32_t px_h, bool tintable, const uint8_t *canvas
@@ -2657,14 +2682,22 @@ static IconEntry *atlas_insert_rgba(
     }
 
     uint32_t px = ic->pen_x, py = ic->pen_y, shelf = ic->shelf_h;
-    if (px + px_w + 2u >= SBW_ATLAS_DIM) {
-        px = 1u;
-        py += shelf + 2u;
-        shelf = 0u;
-    }
-    if (py + px_h + 2u >= SBW_ATLAS_DIM) {
-        ic->reset_pending = true;
-        return NULL;
+    bool on_shelf = atlas_shelf_fits(ic, px_w, px_h);
+    if (on_shelf) {
+        if (px + px_w + 2u >= SBW_ATLAS_DIM) {
+            px = 1u;
+            py += shelf + 2u;
+            shelf = 0u;
+        }
+    } else {
+        IconEntry *stale = atlas_stale_tile(ic, px_w, px_h);
+        if (!stale) {
+            ic->reset_pending = true;
+            return NULL;
+        }
+        px = stale->u0;
+        py = stale->v0;
+        stale->evicted = true;
     }
 
     // Keep straight-alpha RGBA8 so libs/ui/win uploads it directly to R8G8B8A8_UNORM_SRGB
@@ -2700,9 +2733,12 @@ static IconEntry *atlas_insert_rgba(
     e->v0 = (uint16_t)py;
     e->w = (uint16_t)px_w;
     e->h = (uint16_t)px_h;
-    ic->pen_x = px + px_w + 2u;
-    ic->pen_y = py;
-    ic->shelf_h = px_h > shelf ? px_h : shelf;
+    e->last_frame = ic->frame;
+    if (on_shelf) {
+        ic->pen_x = px + px_w + 2u;
+        ic->pen_y = py;
+        ic->shelf_h = px_h > shelf ? px_h : shelf;
+    }
     sbw_dirty_mark_tile(&ic->dirty, SBW_ATLAS_DIM, px, py, px_w, px_h, wrote_gutter);
     return e;
 }
@@ -2730,6 +2766,95 @@ static void sbw_icon_async_drain(Gui2LinuxIcon *ic) {
     }
 }
 
+static bool sbw_emoji_pool_draw(const uint8_t *spec, uint32_t len, uint32_t w, uint32_t h, uint8_t *dst) {
+    if (!sbw_render_icon_kind(GUI2_ICON_EMOJI, 0u, spec, len, w, h, 0u, 1.0f, dst)) return false;
+    sbw_bleed_transparent_rgb(dst, w, h);
+    return true;
+}
+
+static void sbw_emoji_pool_drain(Gui2LinuxIcon *ic) {
+    SbwEmojiReady batch[SBW_EMOJI_READY_CAP];
+    uint32_t n = sbw_emoji_pool_begin_frame(ic->emoji, batch);
+    for (uint32_t i = 0u; i < n; i++) {
+        if (!ic->reset_pending) {
+            (void)atlas_insert_rgba(ic, batch[i].key, batch[i].src_hash, batch[i].w, batch[i].h, false, batch[i].rgba);
+        }
+        free(batch[i].rgba);
+    }
+}
+
+static uint64_t atlas_key(uint64_t src_hash, uint8_t base_kind, uint8_t weight, uint16_t size_milli,
+                          uint32_t px_w, uint32_t px_h) {
+    return src_hash ^ ((uint64_t)base_kind << 56) ^ ((uint64_t)weight << 48) ^
+           ((uint64_t)size_milli << 32) ^ ((uint64_t)px_w << 16) ^ (uint64_t)px_h;
+}
+
+typedef struct {
+    uint64_t last_frame;
+    uint32_t ix;
+} SbwAtlasAge;
+
+static int sbw_atlas_age_newest_first(const void *a, const void *b) {
+    uint64_t x = ((const SbwAtlasAge *)a)->last_frame, y = ((const SbwAtlasAge *)b)->last_frame;
+    return (x < y) - (x > y);
+}
+
+// Repacks the most recently shown tiles into a fresh atlas, keeping everything from this frame and
+// the last plus older tiles up to half its height.
+static void atlas_compact(Gui2LinuxIcon *ic) {
+    uint8_t *old_px = ic->atlas;
+    IconEntry *old_map = (IconEntry *)malloc(sizeof(ic->map));
+    uint8_t *fresh = (uint8_t *)calloc((size_t)SBW_ATLAS_DIM * SBW_ATLAS_DIM * 4u, 1u);
+    if (!old_map || !fresh) {
+        free(old_map);
+        free(fresh);
+        gui2_linux_icon_invalidate_all(ic);
+        return;
+    }
+    memcpy(old_map, ic->map, sizeof(ic->map));
+    memset(ic->map, 0, sizeof(ic->map));
+    ic->atlas = fresh;
+    ic->pen_x = 1u;
+    ic->pen_y = 1u;
+    ic->shelf_h = 0u;
+
+    SbwAtlasAge order[SBW_MAP_CAP];
+    uint32_t n = 0u;
+    for (uint32_t i = 0u; i < SBW_MAP_CAP; i++) {
+        if (old_map[i].used && !old_map[i].evicted) order[n++] = (SbwAtlasAge){ old_map[i].last_frame, i };
+    }
+    qsort(order, n, sizeof(order[0]), sbw_atlas_age_newest_first);
+    for (uint32_t i = 0u; i < n; i++) {
+        const IconEntry *src = &old_map[order[i].ix];
+        bool live = src->last_frame + 1u >= ic->frame;
+        if (!live && ic->pen_y >= SBW_ATLAS_DIM / 2u) break;
+        uint32_t slot = 0u;
+        bool has_slot = false;
+        if (!atlas_shelf_fits(ic, src->w, src->h) || atlas_probe(ic, src->key, &slot, &has_slot) || !has_slot) continue;
+        if (ic->pen_x + src->w + 2u >= SBW_ATLAS_DIM) {
+            ic->pen_x = 1u;
+            ic->pen_y += ic->shelf_h + 2u;
+            ic->shelf_h = 0u;
+        }
+        // Copy the 1px gutter ring along with the tile.
+        for (uint32_t y = 0u; y < src->h + 2u; y++) {
+            memcpy(fresh + ((size_t)(ic->pen_y - 1u + y) * SBW_ATLAS_DIM + ic->pen_x - 1u) * 4u,
+                   old_px + ((size_t)(src->v0 - 1u + y) * SBW_ATLAS_DIM + src->u0 - 1u) * 4u,
+                   ((size_t)src->w + 2u) * 4u);
+        }
+        IconEntry *e = &ic->map[slot];
+        *e = *src;
+        e->u0 = (uint16_t)ic->pen_x;
+        e->v0 = (uint16_t)ic->pen_y;
+        ic->pen_x += src->w + 2u;
+        if (src->h > ic->shelf_h) ic->shelf_h = src->h;
+    }
+    free(old_map);
+    free(old_px);
+    sbw_dirty_mark_full(&ic->dirty, SBW_ATLAS_DIM);
+    ic->reset_pending = false;
+}
+
 static IconEntry *atlas_get_or_raster(
     Gui2LinuxIcon *ic, uint8_t base_kind, uint8_t weight, uint16_t size_milli, float scale,
     const uint8_t *str, uint32_t slen, uint32_t px_w, uint32_t px_h
@@ -2749,22 +2874,19 @@ static IconEntry *atlas_get_or_raster(
     }
 
     uint64_t sh = sbw_kind_is_path(base_kind) ? sbw_fnv1a_path(str, slen) : sbw_fnv1a(str, slen);
-    uint64_t key = sh ^ ((uint64_t)base_kind << 56) ^ ((uint64_t)weight << 48) ^
-                   ((uint64_t)size_milli << 32) ^ ((uint64_t)px_w << 16) ^ (uint64_t)px_h;
+    uint64_t key = atlas_key(sh, base_kind, weight, size_milli, px_w, px_h);
 
     bool has_victim = false;
     IconEntry *hit = atlas_probe(ic, key, NULL, &has_victim);
-    if (hit) return hit;
+    if (hit) {
+        hit->last_frame = ic->frame;
+        return hit;
+    }
     if (!has_victim) {
         ic->reset_pending = true;
         return NULL;
     }
-
-    uint32_t px = ic->pen_x, py = ic->pen_y, shelf = ic->shelf_h;
-    if (px + px_w + 2u >= SBW_ATLAS_DIM) {
-        py += shelf + 2u;
-    }
-    if (py + px_h + 2u >= SBW_ATLAS_DIM) {
+    if (!atlas_shelf_fits(ic, px_w, px_h) && !atlas_stale_tile(ic, px_w, px_h)) {
         ic->reset_pending = true;
         return NULL;
     }
@@ -2807,6 +2929,7 @@ void gui2_linux_icon_destroy(Gui2LinuxIcon *ic) {
         sbw_icon_async_destroy(ic->async);
         ic->async = NULL;
     }
+    sbw_emoji_pool_destroy(ic->emoji);
     free(ic->atlas);
     free(ic);
 }
@@ -2977,8 +3100,36 @@ void blood_win_icon_atlas_set_async(UiWinIconAtlas *a, uint64_t host, bool enabl
 void blood_win_icon_atlas_begin_frame(UiWinIconAtlas *a) {
     Gui2LinuxIcon *ic = (Gui2LinuxIcon *)a;
     if (!ic) return;
-    if (ic->reset_pending) gui2_linux_icon_invalidate_all(ic);
+    ic->frame++;
+    ic->emoji_ahead = 0u;
+    if (ic->reset_pending) atlas_compact(ic);
     if (ic->async) sbw_icon_async_drain(ic);
+    if (ic->emoji) sbw_emoji_pool_drain(ic);
+}
+
+bool blood_win_icon_atlas_make_room(UiWinIconAtlas *a) {
+    Gui2LinuxIcon *ic = (Gui2LinuxIcon *)a;
+    if (!ic || !ic->reset_pending) return false;
+    atlas_compact(ic);
+    return true;
+}
+
+void blood_win_icon_atlas_prewarm_emoji(UiWinIconAtlas *a, const uint8_t *spec, uint32_t spec_len, uint32_t px) {
+    Gui2LinuxIcon *ic = (Gui2LinuxIcon *)a;
+    if (!ic || !ic->async_enabled || !spec || spec_len == 0u || px < 2u || px > 256u) return;
+    // Leave most of the atlas to what's on screen, or the two would keep evicting each other.
+    uint32_t side = px + 2u;
+    if ((ic->emoji_ahead + 1u) * side * side > SBW_ATLAS_DIM * SBW_ATLAS_DIM / 5u * 2u) return;
+    ic->emoji_ahead++;
+    uint64_t sh = sbw_fnv1a(spec, spec_len);
+    uint64_t key = atlas_key(sh, GUI2_ICON_EMOJI, 0u, 0u, px, px);
+    IconEntry *hit = atlas_probe(ic, key, NULL, NULL);
+    if (hit) {
+        hit->last_frame = ic->frame;
+        return;
+    }
+    if (!ic->emoji) ic->emoji = sbw_emoji_pool_create(sbw_emoji_pool_draw);
+    sbw_emoji_pool_push(ic->emoji, key, sh, spec, spec_len, px, px);
 }
 
 bool blood_win_icon_atlas_lookup(

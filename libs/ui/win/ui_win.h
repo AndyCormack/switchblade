@@ -457,6 +457,11 @@ void            blood_win_icon_atlas_destroy(UiWinIconAtlas *a);
 // Defaults to synchronous so headless/one-shot renders and unit tests resolve immediately.
 void            blood_win_icon_atlas_set_async(UiWinIconAtlas *a, uint64_t host, bool enabled);
 void            blood_win_icon_atlas_begin_frame(UiWinIconAtlas *a);
+// True when a lookup this frame ran out of room and older tiles were dropped to make some. Tiles
+// may have moved, so look every icon up again.
+bool            blood_win_icon_atlas_make_room(UiWinIconAtlas *a);
+// Draws a `px` square emoji in the background, for a row about to scroll into view.
+void            blood_win_icon_atlas_prewarm_emoji(UiWinIconAtlas *a, const uint8_t *spec, uint32_t spec_len, uint32_t px);
 bool            blood_win_icon_atlas_lookup(
     UiWinIconAtlas *a, uint8_t base_kind, uint8_t weight,
     const uint8_t *spec, uint32_t spec_len,

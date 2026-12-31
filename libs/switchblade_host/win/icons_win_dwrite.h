@@ -182,6 +182,20 @@ static inline SbwDwState *sbw_dw_state(void) {
     return &g_sbw_dw;
 }
 
+// A worker's own Direct2D factory; every other thread shares the one in SbwDwState.
+static _Thread_local void *tl_sbw_d2d = NULL;
+
+static inline void sbw_dw_thread_factory_open(void) {
+    if (!tl_sbw_d2d && FAILED(D2D1CreateFactory(SBW_D2D_FACTORY_MULTI, &sbw_iid_d2d1_factory, NULL, &tl_sbw_d2d))) {
+        tl_sbw_d2d = NULL;
+    }
+}
+
+static inline void sbw_dw_thread_factory_close(void) {
+    sbw_dw_rel(tl_sbw_d2d);
+    tl_sbw_d2d = NULL;
+}
+
 static inline bool sbw_dw_pick_icon_family(uint32_t cp, WCHAR *out, size_t cap) {
     SbwDwState *st = sbw_dw_state();
     if (!st->ok || cap < 2u) return false;
@@ -305,7 +319,7 @@ static inline bool sbw_dw_render_utf16(const WCHAR *text, uint32_t tlen, const W
     props.dpi_y = 96.0f;
     props.usage = SBW_D2D_USAGE_NONE;
     props.min_level = SBW_D2D_FEATURE_DEFAULT;
-    if (FAILED(SBW_DW_CALL(st->d2d, 13, SbwDwCreateWicTargetFn, bmp, &props, &rt)) || !rt) goto done;
+    if (FAILED(SBW_DW_CALL(tl_sbw_d2d ? tl_sbw_d2d : st->d2d, 13, SbwDwCreateWicTargetFn, bmp, &props, &rt)) || !rt) goto done;
     SBW_DW_CALL(rt, 34, SbwDwSetTextAaFn, SBW_D2D_TEXT_AA_GRAYSCALE);
     SBW_DW_CALL(rt, 48, SbwDwBeginDrawFn);
     SbwD2DColorF clear = { 0.0f, 0.0f, 0.0f, 0.0f };

@@ -1,5 +1,10 @@
 namespace switchblade
 
+/// Side of a tile's artwork at rest and fully lifted.
+priv const EMOJI_ART: f32 = 50.0
+priv const EMOJI_ART_MAX: f32 = 61.0
+priv const EMOJI_ROWS_AHEAD: u64 = 6
+
 @derive(Copy)
 pub struct EmojiTileMotion {
     pub index: u64 = std.u64.MAX
@@ -74,6 +79,25 @@ priv fn emoji_light(e: EmojiEntry) -> ui.Color {
         EmojiCategory.Food => color_from_srgb_u8(255, 131, 61, 1.0)
         EmojiCategory.Travel | EmojiCategory.Objects => color_from_srgb_u8(80, 185, 255, 1.0)
         EmojiCategory.Symbols | EmojiCategory.Unicode | EmojiCategory.Combos => color_from_srgb_u8(177, 146, 255, 1.0)
+    }
+}
+
+/// Queue the artwork just past the viewport, nearest rows first, so held arrows reach finished tiles.
+priv fn view_emoji_draw_ahead(mut vs: LauncherViewState, catalog: Vec<EmojiEntry>, hits: Vec<EmojiHit>, groups: EmojiSections, skin_tone: EmojiSkinTone, first: u64, end: u64) {
+    let rect = ui.Rect { x: 0.0, y: 0.0, w: EMOJI_ART_MAX, h: EMOJI_ART_MAX }
+    for step: u64 in 0..EMOJI_ROWS_AHEAD {
+        view_emoji_queue_row(mut vs, catalog, hits, groups, skin_tone, rect, end + step)
+        if first > step { view_emoji_queue_row(mut vs, catalog, hits, groups, skin_tone, rect, first - step - 1) }
+    }
+}
+
+priv fn view_emoji_queue_row(mut vs: LauncherViewState, catalog: Vec<EmojiEntry>, hits: Vec<EmojiHit>, groups: EmojiSections, skin_tone: EmojiSkinTone, rect: ui.Rect, row: u64) {
+    let (start, stop) = emoji_row_bounds(row, hits.len(), groups)
+    for idx: u64 in start..stop {
+        let em = catalog[hits[idx].emoji_idx]
+        if em.category == EmojiCategory.Combos || emoji_category_is_monochrome(em.category) { continue }
+        let (off, len) = view_push_text(mut vs.text, emoji_entry_glyph(em, skin_tone))
+        encode_icon_run(mut vs.icons, rect, rect, off, len, ICON_EMOJI, 0, EMOJI_ART_MAX, 0, 0, 0, 0)
     }
 }
 
